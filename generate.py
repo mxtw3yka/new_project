@@ -12,13 +12,13 @@ def generate(text: str) -> str:
     messages=[
         {
             'role' : 'system',
-            'content': 'Ты полезный AI-ассистент. Отвечай на русском языке'
+            'content': 'Ты полезный AI-ассистент для ревью кода. Отвечай на русском языке'
         },
         
         
         {
         "role": "user",
-        "content": text
+        "content": text + 'Сделай код ревью'
         }
     ]
     )

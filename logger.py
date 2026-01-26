@@ -58,7 +58,8 @@ def setup_logger(
 
         file_handler = RotatingFileHandler(filename=log_file, maxBytes=max_file_size * 1024 * 1024, backupCount=backup_count, encoding='utf-8')
         file_handler.setLevel(level)
-        file_handler.setFormatter(file_handler)
+        file_handler.setFormatter(file_formatter)
+        logger.addHandler(file_handler)
 
     if console_output:
         console_handler = logging.StreamHandler(sys.stdout)

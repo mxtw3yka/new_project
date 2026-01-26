@@ -6,3 +6,359 @@
 2026-01-26 19:54:37 - INFO - Command: /start from user_id: 742718782
 2026-01-26 19:54:37 - INFO - Command: /start from user_id: 742718782
 2026-01-26 19:54:49 - INFO - Command: /start from user_id: 742718782
+2026-01-26 20:45:06 - INFO - Command: /start from user_id: 742718782
+2026-01-26 20:53:54 - INFO - Command: /start from user_id: 742718782
+2026-01-26 20:54:06 - INFO - Command: /start from user_id: 742718782
+2026-01-26 20:55:18 - INFO - Command: /start from user_id: 742718782
+2026-01-26 20:56:23 - INFO - Command: /start from user_id: 742718782
+2026-01-26 21:03:16 - INFO - message from 742718782: import math
+from pickle import PROTO
+
+n = '101010'
+a = int(n,2)    #1
+print(a)
+
+print(int('563',8))  #2
+
+print(int('A1286',12)) #3
+
+x = bin(127)[2:]
+
+
+print(x.count('1'))   #4
+
+def f(a,s):
+    y = ''
+    while a!=0:
+        y=str(a%s) + y
+        a//=s
+    print(y)
+f(367,7) #5
+
+a1 = ['0123456789AB']
+b = 1143
+z=[]
+while b>0:
+    z=[b%12]+z
+    b//=12
+print(z)   # 6
+
+num = int('127',8)
+f(num,9)            #7
+
+num1 = int('AB4',13)
+f(num1,6)          #8
+
+
+hex1 = int('1010011101',2)
+f(hex1,16)              # 9
+
+oct1 = int('1147453',8)
+f(oct1,2)              #10
+
+f(num,16)    #11
+
+n1 = int('C3E1',16)
+n2 = bin(n1)[2:]     #12
+print(n2.count('0'))
+
+q = int('AF38',32)
+f(q,16)
+f(q,8)         #13
+f(q,2)
+
+
+x3 = str(input('Введите число: '))
+if x3.count('3')>0:                          #14
+    print('В числе', x3, 'содержится цифра 3')
+
+x4 = str(input('Введите число: '))
+if x4[0]>x4[1]:
+    print('Первая цифра больше второй')       #15
+else:
+    print('Вторая цифра больше второй')
+
+from math import *
+
+a1 = int(input('Введите первый коэффициент'))
+b1 = int(input('Введите второй коэффициент'))
+c1 = int(input('Введите третий коэффициент'))
+d = b1**2-4*a1*c1                                  #16
+kor1 = (-b1+math.sqrt(d))/2*a1
+kor2 = (-b1-math.sqrt(d))/2*a1
+print(kor1,kor2)
+if d<0:
+    print('Данное выражение не имеет корней')
+
+
+y6 = int(input('Введите число больше 2:'))
+
+for i in range(2,100000):
+    y6
+2026-01-26 21:05:32 - INFO - Command: /start from user_id: 742718782
+2026-01-26 21:05:35 - INFO - message from 742718782: import math
+from pickle import PROTO
+
+n = '101010'
+a = int(n,2)    #1
+print(a)
+
+print(int('563',8))  #2
+
+print(int('A1286',12)) #3
+
+x = bin(127)[2:]
+
+
+print(x.count('1'))   #4
+
+def f(a,s):
+    y = ''
+    while a!=0:
+        y=str(a%s) + y
+        a//=s
+    print(y)
+f(367,7) #5
+
+a1 = ['0123456789AB']
+b = 1143
+z=[]
+while b>0:
+    z=[b%12]+z
+    b//=12
+print(z)   # 6
+
+num = int('127',8)
+f(num,9)            #7
+
+num1 = int('AB4',13)
+f(num1,6)          #8
+
+
+hex1 = int('1010011101',2)
+f(hex1,16)              # 9
+
+oct1 = int('1147453',8)
+f(oct1,2)              #10
+
+f(num,16)    #11
+
+n1 = int('C3E1',16)
+n2 = bin(n1)[2:]     #12
+print(n2.count('0'))
+
+q = int('AF38',32)
+f(q,16)
+f(q,8)         #13
+f(q,2)
+
+
+x3 = str(input('Введите число: '))
+if x3.count('3')>0:                          #14
+    print('В числе', x3, 'содержится цифра 3')
+
+x4 = str(input('Введите число: '))
+if x4[0]>x4[1]:
+    print('Первая цифра больше второй')       #15
+else:
+    print('Вторая цифра больше второй')
+
+from math import *
+
+a1 = int(input('Введите первый коэффициент'))
+b1 = int(input('Введите второй коэффициент'))
+c1 = int(input('Введите третий коэффициент'))
+d = b1**2-4*a1*c1                                  #16
+kor1 = (-b1+math.sqrt(d))/2*a1
+kor2 = (-b1-math.sqrt(d))/2*a1
+print(kor1,kor2)
+if d<0:
+    print('Данное выражение не имеет корней')
+
+
+y6 = int(input('Введите число больше 2:'))
+
+for i in range(2,100000):
+    y6
+2026-01-26 21:09:52 - INFO - Command: /start from user_id: 742718782
+2026-01-26 21:09:56 - INFO - message from 742718782: import math
+from pickle import PROTO
+
+n = '101010'
+a = int(n,2)    #1
+print(a)
+
+print(int('563',8))  #2
+
+print(int('A1286',12)) #3
+
+x = bin(127)[2:]
+
+
+print(x.count('1'))   #4
+
+def f(a,s):
+    y = ''
+    while a!=0:
+        y=str(a%s) + y
+        a//=s
+    print(y)
+f(367,7) #5
+
+a1 = ['0123456789AB']
+b = 1143
+z=[]
+while b>0:
+    z=[b%12]+z
+    b//=12
+print(z)   # 6
+
+num = int('127',8)
+f(num,9)            #7
+
+num1 = int('AB4',13)
+f(num1,6)          #8
+
+
+hex1 = int('1010011101',2)
+f(hex1,16)              # 9
+
+oct1 = int('1147453',8)
+f(oct1,2)              #10
+
+f(num,16)    #11
+
+n1 = int('C3E1',16)
+n2 = bin(n1)[2:]     #12
+print(n2.count('0'))
+
+q = int('AF38',32)
+f(q,16)
+f(q,8)         #13
+f(q,2)
+
+
+x3 = str(input('Введите число: '))
+if x3.count('3')>0:                          #14
+    print('В числе', x3, 'содержится цифра 3')
+
+x4 = str(input('Введите число: '))
+if x4[0]>x4[1]:
+    print('Первая цифра больше второй')       #15
+else:
+    print('Вторая цифра больше второй')
+
+from math import *
+
+a1 = int(input('Введите первый коэффициент'))
+b1 = int(input('Введите второй коэффициент'))
+c1 = int(input('Введите третий коэффициент'))
+d = b1**2-4*a1*c1                                  #16
+kor1 = (-b1+math.sqrt(d))/2*a1
+kor2 = (-b1-math.sqrt(d))/2*a1
+print(kor1,kor2)
+if d<0:
+    print('Данное выражение не имеет корней')
+
+
+y6 = int(input('Введите число больше 2:'))
+
+for i in range(2,100000):
+    y6
+2026-01-26 21:10:27 - INFO - response to mxtw3yka: Вот ревью вашего кода с комментариями и предложениями по улучшению:
+
+### Общие замечания:
+1. Импорт ...
+2026-01-26 21:10:36 - INFO - message from 742718782: Спасибо!
+2026-01-26 21:10:48 - INFO - response to mxtw3yka: Конечно! Пришлите ваш код, и я сделаю подробный разбор:  
+
+1. **Читаемость** (имена переменных, стру...
+2026-01-26 21:18:17 - INFO - Command: /start from user_id: 742718782
+2026-01-26 21:18:27 - INFO - message from 742718782: import math
+from pickle import PROTO
+
+n = '101010'
+a = int(n,2)    #1
+print(a)
+
+print(int('563',8))  #2
+
+print(int('A1286',12)) #3
+
+x = bin(127)[2:]
+
+
+print(x.count('1'))   #4
+
+def f(a,s):
+    y = ''
+    while a!=0:
+        y=str(a%s) + y
+        a//=s
+    print(y)
+f(367,7) #5
+
+a1 = ['0123456789AB']
+b = 1143
+z=[]
+while b>0:
+    z=[b%12]+z
+    b//=12
+print(z)   # 6
+
+num = int('127',8)
+f(num,9)            #7
+
+num1 = int('AB4',13)
+f(num1,6)          #8
+
+
+hex1 = int('1010011101',2)
+f(hex1,16)              # 9
+
+oct1 = int('1147453',8)
+f(oct1,2)              #10
+
+f(num,16)    #11
+
+n1 = int('C3E1',16)
+n2 = bin(n1)[2:]     #12
+print(n2.count('0'))
+
+q = int('AF38',32)
+f(q,16)
+f(q,8)         #13
+f(q,2)
+
+
+x3 = str(input('Введите число: '))
+if x3.count('3')>0:                          #14
+    print('В числе', x3, 'содержится цифра 3')
+
+x4 = str(input('Введите число: '))
+if x4[0]>x4[1]:
+    print('Первая цифра больше второй')       #15
+else:
+    print('Вторая цифра больше второй')
+
+from math import *
+
+a1 = int(input('Введите первый коэффициент'))
+b1 = int(input('Введите второй коэффициент'))
+c1 = int(input('Введите третий коэффициент'))
+d = b1**2-4*a1*c1                                  #16
+kor1 = (-b1+math.sqrt(d))/2*a1
+kor2 = (-b1-math.sqrt(d))/2*a1
+print(kor1,kor2)
+if d<0:
+    print('Данное выражение не имеет корней')
+
+
+y6 = int(input('Введите число больше 2:'))
+
+for i in range(2,100000):
+    y6
+2026-01-26 21:18:59 - INFO - response to mxtw3yka: Вот ревью вашего кода с комментариями и предложениями по улучшению:
+
+### Общие замечания:
+1. Некотор...

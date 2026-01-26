@@ -8,3 +8,15 @@ Traceback (most recent call last):
   File "d:\new_project\bot.py", line 5, in <module>
     from logger import main_logger, error_loggerm, request_logger
 ImportError: cannot import name 'error_loggerm' from 'logger' (d:\new_project\logger.py). Did you mean: 'error_logger'?
+2026-01-26 21:04:23 - ERROR - bot.py:43 - Ошибка при обработке запроса от mxtw3yka: name 'usernmae' is not defined
+Traceback (most recent call last):
+  File "d:\new_project\bot.py", line 38, in generate_message
+    request_logger(f'response to {usernmae}: {response[:100]}...')
+                                  ^^^^^^^^
+NameError: name 'usernmae' is not defined. Did you mean: 'username'?
+2026-01-26 21:06:21 - ERROR - bot.py:43 - Ошибка при обработке запроса от mxtw3yka: 'Logger' object is not callable
+Traceback (most recent call last):
+  File "d:\new_project\bot.py", line 38, in generate_message
+    request_logger(f'response to {username}: {response[:100]}...')
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: 'Logger' object is not callable
