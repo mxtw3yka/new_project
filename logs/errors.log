@@ -1,0 +1,10 @@
+2026-01-26 19:52:24 - CRITICAL - logger.py:114 - Необработанное исключение
+Traceback (most recent call last):
+  File "d:\new_project\bot.py", line 5, in <module>
+    from logger import main_logger, error_loggerm, request_logger
+ImportError: cannot import name 'error_loggerm' from 'logger' (d:\new_project\logger.py). Did you mean: 'error_logger'?
+2026-01-26 19:53:34 - CRITICAL - logger.py:114 - Необработанное исключение
+Traceback (most recent call last):
+  File "d:\new_project\bot.py", line 5, in <module>
+    from logger import main_logger, error_loggerm, request_logger
+ImportError: cannot import name 'error_loggerm' from 'logger' (d:\new_project\logger.py). Did you mean: 'error_logger'?

@@ -1,0 +1,8 @@
+2026-01-26 19:47:07 - INFO - Запрос к API: GET /users
+2026-01-26 19:47:07 - INFO - Запрос к API: GET /users
+2026-01-26 19:47:07 - INFO - Ответ от API: 200 OK
+2026-01-26 19:47:07 - INFO - Ответ от API: 200 OK
+2026-01-26 19:54:37 - INFO - Command: /start from user_id: 742718782
+2026-01-26 19:54:37 - INFO - Command: /start from user_id: 742718782
+2026-01-26 19:54:37 - INFO - Command: /start from user_id: 742718782
+2026-01-26 19:54:49 - INFO - Command: /start from user_id: 742718782
