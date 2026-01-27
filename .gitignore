@@ -1,2 +1,26 @@
-logs/
+# Кэш Python
 __pycache__/
+*.py[cod]
+*$py.class
+
+# Логи
+logs/
+*.log
+log/
+bot_2026-01-26.log
+errors.log
+requests.log
+
+# Системные файлы
+.DS_Store
+Thumbs.db
+
+# IDE файлы
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Временные файлы
+*.tmp
+*.temp
