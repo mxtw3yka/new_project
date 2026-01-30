@@ -1,8 +1,6 @@
 from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
 
 kb = ReplyKeyboardMarkup(keyboard=[
-    [KeyboardButton(text='Кнопка 1'), 
-     KeyboardButton(text='Кнопка 2')],
-    [KeyboardButton(text='Кнопка 3')]], 
+    [KeyboardButton(text='Ревью Кода')]], 
     resize_keyboard=True,
     one_time_keyboard=True)

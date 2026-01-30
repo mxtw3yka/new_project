@@ -4,13 +4,9 @@ from aiogram.filters import Command
 from generate import generate
 from logger import main_logger, error_logger, request_logger
 from keyboard import kb
+from config import config
 
-API_TOKEN = '8335068367:AAHJGlLlNfRe7WI-mqgrALlZhB8cDWveP3E'
-
-
-
-
-bot = Bot(token=API_TOKEN)
+bot = Bot(token=config.token)
 dp = Dispatcher()
 
 @dp.message(Command('start'))
@@ -28,8 +24,11 @@ async def cmd_start(message: types.Message):
     ✓ Проверять соответствие стандартам
 
     *Просто отправьте код* — я автоматически определю язык и сделаю разбор.
-
-    Для начала работы отправьте любой код или используйте /help для подробностей.''', reply_markup=kb, parse_mode='Markdown')
+    *Пример:*
+    ```python
+def f(a, b):
+   return a+b```        
+    ''', reply_markup=kb, parse_mode='Markdown')
 
 @dp.message()
 async def generate_message(message: types.Message):
@@ -38,16 +37,28 @@ async def generate_message(message: types.Message):
     username = message.from_user.username
     main_logger.info(f'Получено сообщение: {user_text} от {username}. Генерируется ответ')
     request_logger.info(f'message from {user_id}: {user_text}')
-    if not user_text:
+    if not user_text or user_text.strip() == '':
         await message.answer('пожалуйста, отправьте текстовое сообщение')
         return
+    if len(user_text) > config.max_message_len:
+        await message.answer('Слишком длинное сообщение')
     try:
         await bot.send_chat_action(message.chat.id, 'typing')
         main_logger.debug(f'Генерация ответа для пользователя {user_id}')
+        waiting_response = await message.answer('Подождите генерируется ответ...')
         response = generate(user_text)
+        if len(response) > 4000:
+            chunks = [response[i:i+4000] for i in range(0,len(response), 4000)]
+            await waiting_response.delete()
+            for i, chunk in enumerate(chunks, 1):
+                if i == 1:
+                    await message.answer(chunk)
+                else:
+                    await message.answer(f'*[Часть {i}/{len(chunks)}]*\n{chunk}', parse_mode='Markdown')
+        else:
+            await waiting_response.edit_text(response)
         main_logger.info(f'Ответ для {username}: {response[:50]}')
         request_logger.info(f'response to {username}: {response[:100]}...')
-        await message.answer(response)
     except Exception as e:
         error_msg = f'Ошибка при обработке запроса от {username}: {e}'
         main_logger.error(error_msg, exc_info=True)
@@ -55,17 +66,21 @@ async def generate_message(message: types.Message):
         await message.answer('При генерации произошла ошибка')
 
 @dp.errors()
-async def error_handler(update, exception):
+async def error_handler(event: types.ErrorEvent):
+    user_id = 'N/A'
+    if event.update.message:
+        user_id = event.update.message.from_user.id
     error_logger.error(
-        f'Ошибка при обработке update: {update}',
-        exc_info=exception
+        f'Ошибка при обработке update {event.update.update_id}'
+        f'от пользователя {user_id}: {event.exception}',
+        exc_info=True
     )
-    return True
 
 async def main():
     try:
         bot_info = await bot.get_me()
         main_logger.info(f'Бот {bot_info.username} запущен')
+        main_logger.info(f'Конфиг загружен. Администраторов: {len(config.admin_ids)}')
         await dp.start_polling(bot)
 
     except Exception as e:
@@ -76,14 +91,12 @@ async def main():
 
 
 if __name__ == '__main__':
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
     try:
-        loop.run_until_complete(main())
+        # Современный способ запуска asyncio приложения
+        asyncio.run(main())
     except KeyboardInterrupt:
-        main_logger.info('Бот остановлен')
+        main_logger.info('Бот остановлен пользователем')
     except Exception as e:
-        error_logger.critical(f'ошибка в event loop: {e}', exc_info=True)
+        error_logger.critical(f'Ошибка в event loop: {e}', exc_info=True)
     finally:
-        loop.close()
         main_logger.info('Event loop закрыт')

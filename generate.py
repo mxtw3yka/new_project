@@ -1,8 +1,10 @@
 from openai import OpenAI
+from config import config
+
 
 client = OpenAI(
   base_url="https://openrouter.ai/api/v1",
-  api_key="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",
+  api_key=config.api_key,
 )
 
 def generate(text: str) -> str:

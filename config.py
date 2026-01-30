@@ -1,0 +1,44 @@
+import os
+from dataclasses import dataclass
+from typing import List
+from dotenv import load_dotenv
+
+load_dotenv()
+
+@dataclass
+class BotConfig:
+    token: str
+    admin_ids: List[int]
+    logging_level: str
+    max_message_len: int
+    api_key: str
+
+    @classmethod
+    def from_env(cls):
+        token = os.getenv('BOT_TOKEN')
+        if not token:
+            raise ValueError('BOT_TOKEN не найден в переменных окружения')
+        api_key = os.getenv('API_TOKEN')
+        if not api_key:
+            raise ValueError('API_TOKEN не найден в переменных окружения')
+        admin_ids_str = os.getenv('ADMIN_IDS','')
+        admin_ids = []
+        if admin_ids_str:
+            for admin_id in admin_ids_str.split(','):
+                try:
+                    admin_ids.append(int(admin_id.strip()))
+                except ValueError:
+                    print(f'Предупреждение: некорректный ID администратора: {admin_id}')
+        return cls(
+            token=token,
+            admin_ids=admin_ids,
+            logging_level=os.getenv('LOGGING_LEVEL','INFO'),
+            max_message_len=int(os.getenv('MAX_MESSAGE_LEN','4000')),
+            api_key=api_key
+        )
+
+try:
+    config = BotConfig.from_env()
+except ValueError as e:
+    print(f'Ошибка загрузки конфигурации: {e}')
+    exit(1)
