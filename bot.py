@@ -46,7 +46,7 @@ async def generate_message(message: types.Message):
         await bot.send_chat_action(message.chat.id, 'typing')
         main_logger.debug(f'Генерация ответа для пользователя {user_id}')
         waiting_response = await message.answer('Подождите генерируется ответ...')
-        response = generate(user_text)
+        response = await generate(user_text)
         if len(response) > 4000:
             chunks = [response[i:i+4000] for i in range(0,len(response), 4000)]
             await waiting_response.delete()

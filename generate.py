@@ -1,14 +1,14 @@
-from openai import OpenAI
+from openai import AsyncOpenAI
 from config import config
+import asyncio
 
-
-client = OpenAI(
+client = AsyncOpenAI(
   base_url="https://openrouter.ai/api/v1",
   api_key=config.api_key,
 )
 
-def generate(text: str) -> str:
-    completion = client.chat.completions.create(
+async def generate(text: str) -> str:
+    completion = await client.chat.completions.create(
 
     model="deepseek/deepseek-chat",
     messages=[
