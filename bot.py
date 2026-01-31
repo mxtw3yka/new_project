@@ -7,9 +7,12 @@ from keyboard import kb
 from config import config
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from codeprocessor import CodeProcessor
 
 bot = Bot(token=config.token)
 dp = Dispatcher()
+code_processor = CodeProcessor(logger=main_logger)
+dp['code_processor'] = code_processor
 
 class UserState(StatesGroup):
     waiting_for_mode = State()
@@ -50,7 +53,7 @@ async def handle_mode_selection(message: types.Message, state: FSMContext):
 
 
 @dp.message(UserState.waiting_for_code)
-async def generate_message(message: types.Message, state: FSMContext):
+async def generate_message(message: types.Message, state: FSMContext, code_processor: CodeProcessor):
     user_text = message.text
     user_id = message.from_user.id
     username = message.from_user.username
@@ -68,7 +71,15 @@ async def generate_message(message: types.Message, state: FSMContext):
         main_logger.debug(f'Генерация ответа для пользователя {user_id}')
         request_with_mode = f'Режим: {selected_mode}\n\nКод:\n{user_text}'
         waiting_response = await message.answer('Подождите генерируется ответ...')
-        response = await generate(request_with_mode)
+        result = await code_processor.process(
+            code=user_text,
+            mode=selected_mode,
+            user_id=user_id
+        )
+        if not result['success']:
+            await waiting_response.edit_text(f'{result['message']}')
+            return
+        response = result['message']
         if len(response) > 4000:
             chunks = [response[i:i+4000] for i in range(0,len(response), 4000)]
             await waiting_response.delete()
