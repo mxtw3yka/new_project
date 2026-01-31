@@ -10,17 +10,18 @@ client = AsyncOpenAI(
 async def generate(text: str) -> str:
     completion = await client.chat.completions.create(
 
-    model="deepseek/deepseek-chat",
+    model="openai/gpt-4o-mini",
+    temperature=0.1,
     messages=[
         {
             'role' : 'system',
-            'content': 'Ты полезный AI-ассистент для ревью кода. Отвечай на русском языке'
+            'content': 'Ты опытный senior разработчик. Отвечай на русском языке'
         },
         
         
         {
         "role": "user",
-        "content": text + 'Сделай код ревью'
+        "content": text
         }
     ]
     )
