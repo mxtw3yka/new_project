@@ -7,7 +7,7 @@ from keyboard import kb
 from config import config
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from codeprocessor import CodeProcessor
+from services.code_processor import CodeProcessor
 
 bot = Bot(token=config.token)
 dp = Dispatcher()
