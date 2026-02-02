@@ -7,6 +7,33 @@ class CodeProcessor:
     def __init__(self, logger: Optional[logging.Logger] = None):
         self.logger = logger or logging.getLogger(__name__)
         self.logger.info('CodeProcessor иництализирован')
+    
+    def looks_like_code(self, code: str) -> bool:
+        lines = [
+           line.strip() for line in code.split('\n')
+           if line.strip() and not line.strip().startswith('#')
+        ]
+        if not lines:
+            return False
+        code_keywords = [
+        # Общие конструкции
+        'def ', 'class ', 'if ', 'for ', 'while ', 'return ',
+        'import ', 'from ', 'print', 'function', 'const ', 'let ', 'var ',
+        'public ', 'private ', 'protected ', 'void ', 'int ', 'string',
+        # Операторы и символы
+        '=', '==', '!=', '<', '>', '<=', '>=', '+=', '-=', '*=', '/=',
+        '&&', '||', '!', '&', '|', '^', '<<', '>>',
+        # Структуры
+        '{', '}', '[', ']', '(', ')', ':', ';',
+        # Типы данных
+        'true', 'false', 'null', 'none', 'nan', 'inf',
+        ]
+        code_lower = code.lower()
+        keyword_count = sum(1 for keyword in code_keywords if keyword in code_lower)
+        has_assignment = any(op in code for op in ['=',':',':=','<-'])
+        has_logic = any(op in code for op in ['+','-','*','/','%','&&','||'])
+
+        return keyword_count >= 2 or (has_assignment and has_logic)
 
     async def process(
             self,
@@ -30,6 +57,11 @@ class CodeProcessor:
                 return {
                     'success': False,
                     'message': f'Код слишком длинный. Максимум: {config.max_message_len} символов'
+                }
+            if not self.looks_like_code(code):
+                return {
+                    'success': False,
+                    'message': 'Это не похоже на программный код'
                 }
             prompt = self._build_prompt(code, mode)
             response = await generate(prompt)

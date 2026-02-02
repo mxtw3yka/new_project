@@ -33,7 +33,10 @@ class TestCodeProcessor:
     
     @pytest.mark.asyncio
     async def test_process_success(self):
-        test_code = 'def hello():\n    return "world"'  # 29 символов
+        test_code = '''def hello():
+        """Функция приветствия"""
+        return "world"
+        '''
         test_mode = 'Ревью Кода'
         test_user_id = 123
 
@@ -63,7 +66,11 @@ class TestCodeProcessor:
     
     @pytest.mark.asyncio
     async def test_process_api_error(self):
-        test_code = 'def test_function():\n    print("Hello, World!")'  # 45 символов
+        test_code = '''
+        def test_function():
+        print("Hello, World!")
+        return 42
+        ''' 
         processor = CodeProcessor()
 
         test_exception = Exception('API timeout')
@@ -86,7 +93,7 @@ class TestCodeProcessor:
         ('Неизвестный режим', 'Проанализируй')
     ])
     def test_build_prompt(self, mode, expected_keyword):
-        test_code = 'print("hello world!")'  # 22 символа
+        test_code = 'def example():\n    print("hello world!")'  # 22 символа
         processor = CodeProcessor()
         prompt = processor._build_prompt(test_code, mode)
         assert test_code in prompt
@@ -95,7 +102,7 @@ class TestCodeProcessor:
     @pytest.mark.asyncio
     async def test_process_with_none_user_id(self):
         processor = CodeProcessor()
-        test_code = 'print("hello world!")'  # 13 символов
+        test_code = 'def test():\n    x = 1 + 1\n    print(x)'  # 13 символов
         with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='OK'):
             result = await processor.process(
                 code=test_code,
@@ -116,3 +123,42 @@ class TestCodeProcessor:
             )
         assert result['success'] is False
         assert 'код слишком короткий' in result['message'].lower()
+    @pytest.mark.asyncio
+    async def test_process_not_like_code(self):
+        processor = CodeProcessor()
+        test_code = 'Это просто текст, который не похож на код. Он не содержит никаких ключевых слов программирования'
+        result = await processor.process(
+            code=test_code,
+            mode='Ревью Кода',
+            user_id=123
+        )
+        assert result['success'] is False
+        assert 'не похож' in result['message'].lower() or 'код' in result['message'].lower()
+    
+    @pytest.mark.asyncio
+    async def test_process_looks_like_code_but_short(self):
+        processor = CodeProcessor()
+        test_code = 'def f(): pass'
+        result = await processor.process(
+            code=test_code,
+            mode='Ревью Кода',
+            user_id=123
+        )
+        assert result['success'] is False
+        assert 'коротк' in result['message'].lower()
+
+    @pytest.mark.parametrize('code,expected', [
+        ('def hello():\n    return "world"', True),
+        ('x = 5 + 3', True),
+        ('if condition:\n    do_something()', True),
+        ('for i in range(10):\n    print(i)', True),
+        ('Это просто текст', False),
+        ('', False),
+        ('   ', False),
+        ('# Это комментарий', False),
+        ('a' * 30, False),
+    ])
+    def test_looks_like_code(self, code, expected):
+        processor = CodeProcessor()
+        result = processor.looks_like_code(code)
+        assert result == expected
