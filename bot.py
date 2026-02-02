@@ -61,11 +61,6 @@ async def generate_message(message: types.Message, state: FSMContext, code_proce
     selected_mode = data.get('selected_mode', 'Ревью Кода')
     main_logger.info(f'Получено сообщение: {user_text} от {username} в режиме {selected_mode}. Генерируется ответ')
     request_logger.info(f'message from {user_id} in mode {selected_mode}: {user_text}')
-    if not user_text or user_text.strip() == '':
-        await message.answer('пожалуйста, отправьте текстовое сообщение')
-        return
-    if len(user_text) > config.max_message_len:
-        await message.answer('Слишком длинное сообщение')
     try:
         await bot.send_chat_action(message.chat.id, 'typing')
         main_logger.debug(f'Генерация ответа для пользователя {user_id}')

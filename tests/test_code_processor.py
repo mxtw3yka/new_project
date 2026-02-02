@@ -2,15 +2,13 @@ import pytest
 from unittest.mock import Mock, patch, AsyncMock
 from services.code_processor import CodeProcessor
 
-
-
 class TestCodeProcessor:
     def test_init_without_logger(self):
         processor = CodeProcessor()
         assert processor.logger is not None
         assert processor.logger.name == 'services.code_processor'
 
-    def test_init_with_custom_logger(self):  # Исправлено: было text_init
+    def test_init_with_custom_logger(self):
         mock_logger = Mock()
         processor = CodeProcessor(logger=mock_logger)
         assert processor.logger == mock_logger
@@ -18,7 +16,8 @@ class TestCodeProcessor:
     @pytest.mark.parametrize(
         'code,expected_error', [
             ('', 'Код не может быть пустым'),
-            ('a' * 5000, 'Код слишком длинный')
+            ('x = 3', 'Код слишком короткий'),  # 5 символов
+            ('a' * 5000, 'Код слишком длинный')  # 5000 символов
         ])
     @pytest.mark.asyncio
     async def test_process_validation_errors(self, code, expected_error):
@@ -31,9 +30,10 @@ class TestCodeProcessor:
         )
         assert result['success'] is False
         assert expected_error in result['message']
+    
     @pytest.mark.asyncio
     async def test_process_success(self):
-        test_code = 'def hello():\n   return "world"'
+        test_code = 'def hello():\n    return "world"'  # 29 символов
         test_mode = 'Ревью Кода'
         test_user_id = 123
 
@@ -41,7 +41,7 @@ class TestCodeProcessor:
         processor = CodeProcessor(logger=mock_logger)
 
         mock_response = 'Отличный код! Все соответствует стандартам!'
-        with patch('services.code_processor.generate', new_callable=AsyncMock) as mock_generate:  # Исправлено
+        with patch('services.code_processor.generate', new_callable=AsyncMock) as mock_generate:
             mock_generate.return_value = mock_response
             result = await processor.process(
                 code=test_code,
@@ -60,13 +60,14 @@ class TestCodeProcessor:
             assert test_code in call_args
             mock_logger.info.assert_called()
             assert not mock_logger.error.called
+    
     @pytest.mark.asyncio
     async def test_process_api_error(self):
-        test_code = 'def test(): pass'
+        test_code = 'def test_function():\n    print("Hello, World!")'  # 45 символов
         processor = CodeProcessor()
 
         test_exception = Exception('API timeout')
-        with patch('services.code_processor.generate', side_effect=test_exception, new_callable=AsyncMock):  # Исправлено
+        with patch('services.code_processor.generate', side_effect=test_exception, new_callable=AsyncMock):
             result = await processor.process(
                 code=test_code,
                 mode='Ревью Кода',
@@ -84,32 +85,34 @@ class TestCodeProcessor:
         ('Рефакторинг', 'улучшения'),
         ('Неизвестный режим', 'Проанализируй')
     ])
-    def test_build_prompt(self, mode, expected_keyword):  # Исправлено: было build_promt
-        test_code = 'print("hello")'
+    def test_build_prompt(self, mode, expected_keyword):
+        test_code = 'print("hello world!")'  # 22 символа
         processor = CodeProcessor()
-        prompt = processor._build_prompt(test_code, mode)  # Исправлено
+        prompt = processor._build_prompt(test_code, mode)
         assert test_code in prompt
         assert expected_keyword.lower() in prompt.lower()
+    
     @pytest.mark.asyncio
     async def test_process_with_none_user_id(self):
         processor = CodeProcessor()
-        test_code = 'x = 1 + 1'
-        with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='OK'):  # Исправлено
+        test_code = 'print("hello world!")'  # 13 символов
+        with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='OK'):
             result = await processor.process(
                 code=test_code,
                 mode='Ревью Кода',
                 user_id=None
             )
             assert result['success'] is True
+    
     @pytest.mark.asyncio
     async def test_process_very_short_code(self):
         processor = CodeProcessor()
         test_code = 'a = 1'
-        with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='Короткий код'):  # Исправлено
+        with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='код слишком короткий'):  # Исправлено
             result = await processor.process(
                 code=test_code,
                 mode='Ревью Кода',
                 user_id=456
             )
-            assert result['success'] is True
-            assert result['message'] == 'Короткий код'
+        assert result['success'] is False
+        assert 'код слишком короткий' in result['message'].lower()

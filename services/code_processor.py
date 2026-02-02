@@ -21,6 +21,11 @@ class CodeProcessor:
                     'success': False,
                     'message': 'Код не может быть пустым'
                 }
+            if len(code) < config.min_message_len:
+                return {
+                    'success': False,
+                    'message': f'Код слишком короткий. Минимум: {config.min_message_len}'
+                }
             if len(code) > config.max_message_len:
                 return {
                     'success': False,

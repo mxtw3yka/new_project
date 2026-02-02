@@ -12,6 +12,7 @@ class BotConfig:
     logging_level: str
     max_message_len: int
     api_key: str
+    min_message_len: int
 
     @classmethod
     def from_env(cls):
@@ -34,7 +35,8 @@ class BotConfig:
             admin_ids=admin_ids,
             logging_level=os.getenv('LOGGING_LEVEL','INFO'),
             max_message_len=int(os.getenv('MAX_MESSAGE_LEN','4000')),
-            api_key=api_key
+            api_key=api_key,
+            min_message_len = int(os.getenv('MIN_MESSAGE_LEN','10'))
         )
 
 try:
