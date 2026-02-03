@@ -1,4 +1,5 @@
 from aiogram import Bot, Dispatcher, types, F
+from aiogram.exceptions import TelegramBadRequest
 import asyncio
 from aiogram.filters import Command
 from generate import generate
@@ -8,6 +9,7 @@ from config import config
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from services.code_processor import CodeProcessor
+from utils.markdown import escape_markdown_outside_code_blocks
 
 bot = Bot(token=config.token)
 dp = Dispatcher()
@@ -79,12 +81,25 @@ async def generate_message(message: types.Message, state: FSMContext, code_proce
             chunks = [response[i:i+4000] for i in range(0,len(response), 4000)]
             await waiting_response.delete()
             for i, chunk in enumerate(chunks, 1):
-                if i == 1:
-                    await message.answer(chunk)
-                else:
-                    await message.answer(f'*[Часть {i}/{len(chunks)}]*\n{chunk}')
+                prefix = f'*[Часть {i}/{len(chunks)}]*\n' if i > 1 else ''
+                text = prefix + chunk
+                try:
+                    await message.answer(text, parse_mode='Markdown')
+                except TelegramBadRequest as e:
+                    if 'parse entities' in str(e).lower():
+                        safe = escape_markdown_outside_code_blocks(text)
+                        await message.answer(safe, parse_mode='Markdown')
+                    else:
+                        raise
         else:
-            await waiting_response.edit_text(response)
+            try:
+                await waiting_response.edit_text(response, parse_mode='Markdown')
+            except TelegramBadRequest as e:
+                if 'parse entities' in str(e).lower():
+                    safe = escape_markdown_outside_code_blocks(response)
+                    await waiting_response.edit_text(safe, parse_mode='Markdown')
+                else:
+                    raise
         main_logger.info(f'Ответ для {username}: {response[:50]}')
         request_logger.info(f'response to {username}: {response[:100]}...')
         await state.set_state(UserState.waiting_for_mode)

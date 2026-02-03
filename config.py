@@ -36,7 +36,7 @@ class BotConfig:
             logging_level=os.getenv('LOGGING_LEVEL','INFO'),
             max_message_len=int(os.getenv('MAX_MESSAGE_LEN','4000')),
             api_key=api_key,
-            min_message_len = int(os.getenv('MIN_MESSAGE_LEN','10'))
+            min_message_len = int(os.getenv('MIN_MESSAGE_LEN','20')),
         )
 
 try:
