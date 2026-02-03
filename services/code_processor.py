@@ -4,17 +4,17 @@ from config import config
 from generate import generate
 
 class CodeProcessor:
-    def __init__(self, logger: Optional[logging.Logger] = None):
+    def __init__(self, logger: Optional[logging.Logger] = None): #Или объект логгера или ничего
         self.logger = logger or logging.getLogger(__name__)
         self.logger.info('CodeProcessor иництализирован')
     
     def looks_like_code(self, code: str) -> bool:
         lines = [
-           line.strip() for line in code.split('\n')
-           if line.strip() and not line.strip().startswith('#')
+           line.strip() for line in code.split('\n') #Очищает от пробелов
+           if line.strip() and not line.strip().startswith('#') #Проверяет не начинается ли строка с '#'
         ]
         if not lines:
-            return False
+            return False #Если нет ни одной значимой строки значит это не код
         code_keywords = [
         # Общие конструкции
         'def ', 'class ', 'if ', 'for ', 'while ', 'return ',
@@ -29,11 +29,11 @@ class CodeProcessor:
         'true', 'false', 'null', 'none', 'nan', 'inf',
         ]
         code_lower = code.lower()
-        keyword_count = sum(1 for keyword in code_keywords if keyword in code_lower)
-        has_assignment = any(op in code for op in ['=',':',':=','<-'])
-        has_logic = any(op in code for op in ['+','-','*','/','%','&&','||'])
+        keyword_count = sum(1 for keyword in code_keywords if keyword in code_lower) #Считает кол-во найденных ключевых слов в коде
+        has_assignment = any(op in code for op in ['=',':',':=','<-']) #Проверяет наличие любых операторов присваивания
+        has_logic = any(op in code for op in ['+','-','*','/','%','&&','||']) #Проверяет наличие арифметических и логических операторов
 
-        return keyword_count >= 2 or (has_assignment and has_logic)
+        return keyword_count >= 2 or (has_assignment and has_logic) #Возвращает True если найдено 2 и больше ключыевых слова или есть и присваивание и логический оператор 
 
     async def process(
             self,
@@ -86,4 +86,4 @@ class CodeProcessor:
             'Рефакторинг': 'Предложи улучшения для этого кода.' 
         }
         descriptions = mode_descriptions.get(mode, 'Проанализируй этот код')
-        return f'{descriptions}\n\nКод:\n```\n{code}\n```'
+        return f'{descriptions}\n\nКод:\n```\n{code}\n```' #Форматирование итогового промта с кодом в блоке кода

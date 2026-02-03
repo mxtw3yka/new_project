@@ -15,7 +15,6 @@ def escape_markdown_outside_code_blocks(text: str) -> str:
             # Блок кода — не трогаем
             result.append(part)
         else:
-            # Обычный текст — экранируем спецсимволы
             result.append(_escape_plain(part))
 
     return ''.join(result)

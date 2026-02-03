@@ -1,6 +1,4 @@
-import logger
 import sys
-import os
 from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
 from datetime import datetime
 from pathlib import Path
@@ -8,7 +6,7 @@ import logging
 
 
 LOG_DIR = Path('logs')
-LOG_DIR.mkdir(exist_ok=True)
+LOG_DIR.mkdir(exist_ok=True) #Если папка уже существует, не вызывает ошибку
 
 class CustomFormatter(logging.Formatter):
     grey = "\x1b[38;20m"
@@ -18,9 +16,9 @@ class CustomFormatter(logging.Formatter):
     bold_red = "\x1b[31;1m"
     reset = "\x1b[0m"
 
-    format_str = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format_str = '%(asctime)s - %(name)s - %(levelname)s - %(message)s' #Шаблон строки лога. Время - имя логгера - уровень важности - сообщение
 
-    FORMATS = {
+    FORMATS = { #Связывает каждый уровень логгера с цветом
         logging.DEBUG: grey + format_str + reset,
         logging.INFO: blue + format_str + reset,
         logging.WARNING: yellow + format_str + reset,
@@ -28,9 +26,9 @@ class CustomFormatter(logging.Formatter):
         logging.CRITICAL: bold_red + format_str + reset
     }
     def format(self, record):
-        log_fmt = self.FORMATS.get(record.levelno)
-        formatter = logging.Formatter(log_fmt, datefmt="%Y-%m-%d %H:%M:%S")
-
+        log_fmt = self.FORMATS.get(record.levelno) #Выбирает из словаря цветную строку формата в зависимости от уровня текущего события
+        formatter = logging.Formatter(log_fmt, datefmt="%Y-%m-%d %H:%M:%S") #Создает объект  стандартного форматтера с выбранным цветовым форматом
+        return formatter.format(record) #применяет форматирование к сообщению и возвращает готовую строку для вывода
 def setup_logger(
         name: str = 'bot',
         log_level: str = 'INFO',
@@ -40,32 +38,32 @@ def setup_logger(
         backup_count: int = 5,
         log_to_dir: bool = True
 ) -> logging.Logger:
-    level = getattr(logging, log_level.upper(), logging.INFO)
-    logger = logging.getLogger(name)
-    logger.setLevel(level)
+    level = getattr(logging, log_level.upper(), logging.INFO) #Конвертирует строку в уровень логгирования, по умолчанию INFO
+    logger = logging.getLogger(name) #Устанавливает имя 
+    logger.setLevel(level) #Устанавливает общий минимальный уровень для этого логгреа
 
     logger.handlers.clear()
 
     file_formatter = logging.Formatter(fmt="%(asctime)s - %(name)s - %(levelname)s - %(filename)s:%(lineno)d - %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S")
+        datefmt="%Y-%m-%d %H:%M:%S") #Создает отдельный, более подробный форматтер для записис в файл и включает имя файла и номер строки, откуда пришло сообщение
     
     if file_output:
         if log_to_dir:
-            current_date = datetime.now().strftime("%Y-%m-%d")
-            log_file = LOG_DIR / f'{name}_{current_date}.log'
+            current_date = datetime.now().strftime("%Y-%m-%d") #Получает дату в формате ГГГГ-ММ-ДД
+            log_file = LOG_DIR / f'{name}_{current_date}.log' #Формирует путь к файлу
         else:
             log_file = f'{name}.log'
 
-        file_handler = RotatingFileHandler(filename=log_file, maxBytes=max_file_size * 1024 * 1024, backupCount=backup_count, encoding='utf-8')
-        file_handler.setLevel(level)
-        file_handler.setFormatter(file_formatter)
-        logger.addHandler(file_handler)
+        file_handler = RotatingFileHandler(filename=log_file, maxBytes=max_file_size * 1024 * 1024, backupCount=backup_count, encoding='utf-8') #Обработчик который пишет логи в файл и создает новый если текущий превышает заданный размер
+        file_handler.setLevel(level) #Задает уровень для обработчика
+        file_handler.setFormatter(file_formatter) #Задает формат для обработчика
+        logger.addHandler(file_handler) #Добавляет обработчик к логгеру
 
     if console_output:
-        console_handler = logging.StreamHandler(sys.stdout)
-        console_handler.setLevel(level)
-        console_handler.setFormatter(CustomFormatter())
-        logger.addHandler(console_handler)
+        console_handler = logging.StreamHandler(sys.stdout) #Обработчик для вывода в консоль
+        console_handler.setLevel(level) #Задает уровень для обработчика
+        console_handler.setFormatter(CustomFormatter()) #Применяет цветной форматтер
+        logger.addHandler(console_handler) #Прикрепляет консольный обработчик
 
     return logger
 
@@ -73,7 +71,7 @@ def get_request_logger() -> logging.Logger:
     request_logger = logging.getLogger('requests')
     request_logger.setLevel(logging.INFO)
 
-    request_logger.propagate = False
+    request_logger.propagate = False # НЕ ПЕРЕДАЕТ СООБЩЕНИЯ КОРНЕВОМУ ЛОГГЕРУ
     request_file = LOG_DIR / 'requests.log'
 
     handler = RotatingFileHandler(filename=request_file, maxBytes=5 * 1024 * 1024, backupCount=3, encoding='utf-8')
@@ -111,24 +109,20 @@ request_logger = get_request_logger()
 error_logger = get_error_logger()
 
 def log_exception(exc_type, exc_value, exc_traceback):
-    """Глобальный обработчик необработанных исключений"""
     error_logger.critical(
         "Необработанное исключение",
         exc_info=(exc_type, exc_value, exc_traceback)
     )
 
-# Устанавливаем глобальный обработчик исключений
 sys.excepthook = log_exception
 
 if __name__ == "__main__":
-    # Тестирование логгера
     main_logger.debug("Это сообщение уровня DEBUG")
     main_logger.info("Это сообщение уровня INFO")
     main_logger.warning("Это сообщение уровня WARNING")
     main_logger.error("Это сообщение уровня ERROR")
     main_logger.critical("Это сообщение уровня CRITICAL")
     
-    # Тестирование логгера запросов
     request_logger.info("Запрос к API: GET /users")
     request_logger.info("Ответ от API: 200 OK")
     
