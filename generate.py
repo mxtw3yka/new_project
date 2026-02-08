@@ -1,34 +1,38 @@
 from openai import AsyncOpenAI
 from config import config
 import asyncio
+import prompts
 
 client = AsyncOpenAI(
   base_url="https://openrouter.ai/api/v1",
   api_key=config.api_key,
 )
 
-async def generate(text: str) -> str:
+async def generate(text: str, mode: str = None) -> str:
+    mode_key = None
+    if mode:
+        for key, data in prompts.MODES.items():
+            if data.get('title') == mode or key == mode:
+                mode_key = key
+                break
+    
+    system_prompt = prompts.SYSTEM_PROMPTS["default"]
+    if mode_key in prompts.SYSTEM_PROMPTS:
+        system_prompt = prompts.SYSTEM_PROMPTS[mode_key]
+    
     completion = await client.chat.completions.create(
-
-    model="openai/gpt-4o-mini",
-    temperature=0.1,
-    max_tokens=4096,
-    messages=[
-        {
-            'role' : 'system',
-            'content': '''Ты опытный senior разработчик. Отвечай на русском языке.
-Форматируй ответ в Markdown для Telegram: используй *жирный* для заголовков, `код` для имён переменных/функций, блоки ```python или ``` для примеров кода (с указанием языка для подсветки синтаксиса). Закрывай все теги: каждая * должна иметь пару, каждый ` — пару.'''
-        },
-        
-        
-        {
-        "role": "user",
-        "content": text
-        }
-    ]
+        model="arcee-ai/trinity-large-preview:free",
+        temperature=0.1,
+        messages=[
+            {
+                'role': 'system',
+                'content': system_prompt
+            },
+            {
+                "role": "user",
+                "content": text
+            }
+        ]
     )
-    response = completion.choices[0].message.content
-    print(f'Запрос: {text}')
-    print(f'Ответ: {response}')
-
-    return response
+    
+    return completion.choices[0].message.content

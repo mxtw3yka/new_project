@@ -1,6 +1,7 @@
 import pytest
 from unittest.mock import Mock, patch, AsyncMock
 from services.code_processor import CodeProcessor
+import prompts
 
 class TestCodeProcessor:
     def test_init_without_logger(self):
@@ -16,13 +17,12 @@ class TestCodeProcessor:
     @pytest.mark.parametrize(
         'code,expected_error', [
             ('', 'Код не может быть пустым'),
-            ('x = 3', 'Код слишком короткий'),  # 5 символов
-            ('a' * 5000, 'Код слишком длинный')  # 5000 символов
+            ('x = 3', 'Код слишком короткий'),
+            ('a' * 5000, 'Код слишком длинный')
         ])
     @pytest.mark.asyncio
     async def test_process_validation_errors(self, code, expected_error):
         processor = CodeProcessor()
-
         result = await processor.process(
             code=code,
             mode='Ревью Кода',
@@ -55,11 +55,16 @@ class TestCodeProcessor:
             assert 'message' in result
             assert 'token_used' in result
             assert 'error' not in result
-
             assert result['message'] == mock_response
+            
             mock_generate.assert_called_once()
             call_args = mock_generate.call_args[0][0]
-            assert 'code review' in call_args.lower()
+            
+            # Используем новую функцию для получения данных режима
+            mode_data = prompts.get_mode_by_key_or_title(test_mode)
+            expected_description = mode_data['description']
+            assert expected_description.lower() in call_args.lower()
+            
             assert test_code in call_args
             mock_logger.info.assert_called()
             assert not mock_logger.error.called
@@ -70,39 +75,43 @@ class TestCodeProcessor:
         def test_function():
         print("Hello, World!")
         return 42
-        ''' 
+        '''
         processor = CodeProcessor()
-
         test_exception = Exception('API timeout')
+        
         with patch('services.code_processor.generate', side_effect=test_exception, new_callable=AsyncMock):
             result = await processor.process(
                 code=test_code,
                 mode='Ревью Кода',
                 user_id=123
             )
-
             assert result['success'] is False
             assert 'внутренняя ошибка' in result['message'].lower()
             assert 'error' in result
             assert result['error'] == str(test_exception)
 
-    @pytest.mark.parametrize('mode, expected_keyword', [
-        ('Ревью Кода', 'code review'),
-        ('Добавить комментарии', 'комментарии'),
-        ('Рефакторинг', 'улучшения'),
-        ('Неизвестный режим', 'Проанализируй')
+    @pytest.mark.parametrize('mode, expected_description', [
+        ('Ревью Кода', 'Сделай code review этого кода. Укажи на ошибки и антипаттерны.'),
+        ('Добавление комментариев', 'Добавь комментарии к коду, объясняя логику.'),
+        ('Объяснить код', 'Объясни этот код для лучшего понимания.'),
+        ('Неизвестный режим', 'Сделай code review этого кода. Укажи на ошибки и антипаттерны.')  # default
     ])
-    def test_build_prompt(self, mode, expected_keyword):
-        test_code = 'def example():\n    print("hello world!")'  # 22 символа
+    def test_build_prompt(self, mode, expected_description):
+        test_code = 'def example():\n    print("hello world!")'
         processor = CodeProcessor()
         prompt = processor._build_prompt(test_code, mode)
+        
         assert test_code in prompt
-        assert expected_keyword.lower() in prompt.lower()
+        assert '```' in prompt
+        
+        # Используем новую функцию для получения данных режима
+        mode_data = prompts.get_mode_by_key_or_title(mode)
+        assert mode_data['description'] in prompt
     
     @pytest.mark.asyncio
     async def test_process_with_none_user_id(self):
         processor = CodeProcessor()
-        test_code = 'def test():\n    x = 1 + 1\n    print(x)'  # 13 символов
+        test_code = 'def test():\n    x = 1 + 1\n    print(x)'
         with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='OK'):
             result = await processor.process(
                 code=test_code,
@@ -115,14 +124,14 @@ class TestCodeProcessor:
     async def test_process_very_short_code(self):
         processor = CodeProcessor()
         test_code = 'a = 1'
-        with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='код слишком короткий'):  # Исправлено
-            result = await processor.process(
-                code=test_code,
-                mode='Ревью Кода',
-                user_id=456
-            )
+        result = await processor.process(
+            code=test_code,
+            mode='Ревью Кода',
+            user_id=456
+        )
         assert result['success'] is False
         assert 'код слишком короткий' in result['message'].lower()
+    
     @pytest.mark.asyncio
     async def test_process_not_like_code(self):
         processor = CodeProcessor()
@@ -162,3 +171,22 @@ class TestCodeProcessor:
         processor = CodeProcessor()
         result = processor.looks_like_code(code)
         assert result == expected
+    
+    def test_build_prompt_uses_prompts_module(self):
+        processor = CodeProcessor()
+        test_code = 'print("test")'
+        test_cases = [
+            ('Ревью Кода', 'Сделай code review этого кода. Укажи на ошибки и антипаттерны.'),
+            ('Добавление комментариев', 'Добавь комментарии к коду, объясняя логику.'),
+            ('Объяснить код', 'Объясни этот код для лучшего понимания.'),
+        ]
+        
+        for mode_title, expected_description in test_cases:
+            prompt = processor._build_prompt(test_code, mode_title)
+            assert expected_description in prompt
+            assert test_code in prompt
+            assert '```' in prompt
+        
+        prompt = processor._build_prompt(test_code, 'Неизвестный режим')
+        default_mode_data = prompts.get_mode_by_key_or_title('code_review')
+        assert default_mode_data['description'] in prompt

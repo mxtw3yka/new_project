@@ -2,6 +2,7 @@ import logging
 from typing import Optional, Dict
 from config import config
 from generate import generate
+import prompts
 
 class CodeProcessor:
     def __init__(self, logger: Optional[logging.Logger] = None): #Или объект логгера или ничего
@@ -64,8 +65,8 @@ class CodeProcessor:
                     'message': 'Это не похоже на программный код'
                 }
             prompt = self._build_prompt(code, mode)
-            response = await generate(prompt)
-            self.logger.info(f'Успешная обработка для user_{user_id}, токены: {len(response)}')
+            response = await generate(prompt, mode)
+            self.logger.info(f'Успешная обработка для user_{user_id}, токены: {len(response)}, prompt: {prompt}')
 
             return {
                 'success': True,
@@ -80,10 +81,8 @@ class CodeProcessor:
                 'error': str(e)
             }
     def _build_prompt(self, code: str, mode: str) -> str:
-        mode_descriptions = {
-            'Ревью Кода': 'Сделай code review этого кода. Укажи на ошибки и антипаттерны.',
-            'Добавить комментарии': 'Добавь комментарии к коду, объясняя логику.',
-            'Рефакторинг': 'Предложи улучшения для этого кода.' 
-        }
-        descriptions = mode_descriptions.get(mode, 'Проанализируй этот код')
-        return f'{descriptions}\n\nКод:\n```\n{code}\n```' #Форматирование итогового промта с кодом в блоке кода
+        mode_data = prompts.get_mode_by_key_or_title(mode)
+        
+        description = mode_data.get('description', 'Проанализируй этот код')
+        
+        return f'{description}\n\nКод:\n```\n{code}\n```'
