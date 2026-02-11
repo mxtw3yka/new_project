@@ -74,6 +74,5 @@ class TestContextManager:
         
         tasks = [save_for_user(i) for i in range(10)]
         results = await asyncio.gather(*tasks)
-        
         assert all(r is not None for r in results)
         assert len(set(r.code for r in results)) == 10

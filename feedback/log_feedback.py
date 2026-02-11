@@ -9,10 +9,15 @@ class FeedbackLogger:
         self.log_dir = Path(log_dir)
         self.log_dir.mkdir(exist_ok=True, parents=True)
         self.logger = logging.getLogger('feedback')
+        self.logger.setLevel(logging.INFO)
 
-        handler = logging.FileHandler(self.log_dir / 'feedback.jsonl')
-        handler.setLevel(logging.INFO)
-        self.logger.addHandler(handler)
+        if not self.logger.handlers:
+            log_file = self.log_dir / 'feedback.jsonl'
+            handler = logging.FileHandler(log_file, encoding='utf-8')
+            handler.setLevel(logging.INFO)
+            formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+            handler.setFormatter(formatter)
+            self.logger.addHandler(handler)
 
     async def log_feedback(self, user_id: int, query: str, response: str, rating: str, feedback_text: str = '', metadata: Dict[str, Any] = None):
         entry = {
@@ -28,10 +33,15 @@ class FeedbackLogger:
                 "query_length": len(query) if query else 0
             }
         }
-        with open(self.log_dir / 'feedback.json1', 'a', encoding='utf-8') as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + '\n')
-
-        self.logger.info(f'Feedback from {user_id}: {rating} - {feedback_text[:50]}')
+        log_file = self.log_dir / 'feedback.jsonl'
+        try:
+            with open(log_file, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + '\n')
+            self.logger.info(f'Feedback from {user_id}: {rating} - {feedback_text[:50]}')
+        except Exception as e:
+            error_logger = logging.getLogger('feedback_error')
+            error_logger.error(f'Failed to log feddback: {e}')
+            raise
 
 feedback_logger = FeedbackLogger()
 
