@@ -89,7 +89,7 @@ async def show_help_or_settings(message: types.Message):
         await message.answer("⚙️ *Настройки*\n\nНастройки будут доступны в следующей версии.", parse_mode='Markdown')
 
 @dp.message(F.text.in_(get_mode_names()))  # Используем функцию get_mode_names()
-async def handle_mode_selection(message: types.Message, state: FSMContext):
+async def handle_mode_selection(message: types.Message, state: FSMContext, context_manager: ContextManager):
     mode_title = message.text
     user_id = message.from_user.id
     username = message.from_user.username
