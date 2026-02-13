@@ -30,8 +30,8 @@ class TestContextManager:
         
         await cm.save_context(123, "code", "mode")
         
-        context1 = await cm.get_context(123)
-        assert context1 is not None
+        context = await cm.get_context(123)
+        assert context is not None
         await asyncio.sleep(0.2)
         
         context2 = await cm.get_context(123)
