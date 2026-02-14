@@ -2,6 +2,7 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, StateFilter
 import asyncio
+import os
 from logger import main_logger, error_logger, request_logger
 from keyboard import kb, create_quick_actions_keyboard, create_feedback_keyboard, get_mode_names
 from config import config
@@ -13,31 +14,68 @@ from utils.markdown import escape_markdown_outside_code_blocks
 from context.context_manager import ContextManager
 from feedback.log_feedback import FeedbackLogger
 import prompts
-
-bot = Bot(token=config.token)
-dp = Dispatcher()
-storage = MemoryStorage()
-
-code_processor = CodeProcessor(logger=main_logger)
-context_manager = ContextManager()
-feedback_logger = FeedbackLogger()
-
-dp['code_processor'] = code_processor
-dp['context_manager'] = context_manager
-dp['feedback_logger'] = feedback_logger
+from utils.splitter import MessageSplitter
+from handlers.file_handler import (
+    process_single_file,
+    process_archive,
+    _extract_from_rar,
+    _extract_from_tar,
+    _extract_from_zip,
+    _send_parts,
+    CODE_EXTENSIONS,
+    MAX_FILE_SIZE
+)
+from io import BytesIO
 
 class UserState(StatesGroup):
     waiting_for_mode = State()
     waiting_for_code = State()
     waiting_for_feedback = State()
-    using_context = State()
+    waiting_for_file = State()
 
+bot = Bot(token=config.token)
+storage = MemoryStorage()
+dp = Dispatcher(storage=storage)
+@dp.update.outer_middleware()
+async def log_all_updates(handler, event, data):
+    user_id = None
+    text_or_type = "—"
+
+    if event.message:
+        user_id = event.message.from_user.id
+        if event.message.text:
+            text_or_type = repr(event.message.text)
+        elif event.message.document:
+            text_or_type = f"document: {event.message.document.file_name or 'без имени'}"
+        elif event.message.photo:
+            text_or_type = "photo"
+        # можно добавить voice, video, sticker и т.д.
+        else:
+            text_or_type = "другое сообщение"
+
+    elif event.callback_query:
+        user_id = event.callback_query.from_user.id
+        text_or_type = f"callback: {event.callback_query.data}"
+
+    print(f"📨 Получено: {text_or_type} от {user_id}")
+    return await handler(event, data)
+
+code_processor = CodeProcessor(logger=main_logger)
+context_manager = ContextManager()
+feedback_logger = FeedbackLogger()
+message_splitter = MessageSplitter(max_len=4000)
+
+dp['code_processor'] = code_processor
+dp['context_manager'] = context_manager
+dp['feedback_logger'] = feedback_logger
+dp['message_splitter'] = message_splitter
 
 @dp.update.outer_middleware()
 async def services_middleware(handler, event, data):
     data['code_processor'] = code_processor
     data['context_manager'] = context_manager
     data['feedback_logger'] = feedback_logger
+    data['message_splitter'] = message_splitter
     return await handler(event, data)
 
 @dp.message(Command('start'))
@@ -88,6 +126,132 @@ async def show_help_or_settings(message: types.Message):
     else:
         await message.answer("⚙️ *Настройки*\n\nНастройки будут доступны в следующей версии.", parse_mode='Markdown')
 
+@dp.message(Command('get_code'))
+async def cmd_get_code(message: types.Message, context_manager: ContextManager):
+    try:
+        parts = message.text.split()
+        if len(parts) < 2:
+            await message.answer("Использование: `/get_code <номер_блока>`", parse_mode='Markdown')
+            return
+        block_id = int(parts[1]) - 1
+        await message.answer(
+            "📁 *Загрузка кода*\n\n"
+            "Эта функция находится в разработке.\n"
+            "В следующем обновлении появится возможность:\n"
+            "1. Хранение больших файлов\n"
+            "2. Скачивание по ссылке\n"
+            "3. Пофайловый анализ",
+            parse_mode='Markdown'
+        )
+    except ValueError:
+        await message.answer('❌ Неверный номер блока. Используйте цифры.')
+
+@dp.message(F.text.in_(['📎 Загрузить файл']))
+async def upload_button(message: types.Message, state: FSMContext):
+    await state.set_state('waiting_for_file')
+    await message.answer(
+        "📤 Пришлите файл с кодом или архив.\n\n"
+        "Поддерживаемые форматы: .py .js .java .cpp .go .rs .txt .zip .tar.gz\n"
+        "Максимум 10 МБ",
+        reply_markup=types.ReplyKeyboardRemove()
+    )
+
+@dp.message(F.document, StateFilter('waiting_for_file'))
+async def handle_document(
+    message: types.Message,
+    state: FSMContext,
+    code_processor,
+    context_manager,
+    message_splitter,
+    feedback_logger
+):
+    document = message.document
+    if not document:
+        return
+
+    file_name = document.file_name or 'unnamed'
+    ext = os.path.splitext(file_name)[1].lower()
+
+    main_logger.info(f'📥 Получен документ: {file_name} (size={document.file_size}) от user_{message.from_user.id}')
+    print(f"📥 Документ: {file_name}, размер: {document.file_size} байт, расширение: {ext}")
+    if document.file_size > MAX_FILE_SIZE:
+        main_logger.warning(f'Файл {file_name} слишком большой: {document.file_size} > {MAX_FILE_SIZE}')
+        await message.answer('❌ Файл слишком большой (>10 MB)')
+        await state.set_state('waiting_for_mode')
+        return
+    
+    status = await message.answer('⏳ Загружаю файл...')
+
+    try:
+        file_info = await bot.get_file(document.file_id)
+        content = await bot.download_file(file_info.file_path)
+        file_bytes = content.read()
+        if ext in CODE_EXTENSIONS:
+            try:
+                code = file_bytes.decode('utf-8')
+            except UnicodeDecodeError:
+                await status.edit_text("❌ Не удалось прочитать файл (не UTF-8)")
+                return
+            await process_single_file(
+                bot=bot,
+                message=message,
+                state=state,
+                code=code,
+                file_name=file_name,
+                code_processor=code_processor,
+                context_manager=context_manager,
+                message_splitter=message_splitter,
+                feedback_logger=feedback_logger
+            )
+        elif ext == '.zip':
+            files = await _extract_from_zip(BytesIO(file_bytes))
+            await process_archive(
+                bot=bot,
+                message=message,
+                state=state,
+                files=files,
+                archive_name=file_name,
+                code_processor=code_processor,
+                context_manager=context_manager,
+                message_splitter=message_splitter,
+                feedback_logger=feedback_logger
+            )
+        elif ext in ('.tar', '.gz', '.tar.gz'):
+            files = await _extract_from_tar(BytesIO(file_bytes), file_name)
+            await process_archive(
+                bot=bot,
+                message=message,
+                state=state,
+                files=files,
+                archive_name=file_name,
+                code_processor=code_processor,
+                context_manager=context_manager,
+                message_splitter=message_splitter,
+                feedback_logger=feedback_logger
+            )
+        elif ext == '.rar':
+            files = await _extract_from_rar(BytesIO(file_bytes))
+            await process_archive(
+                bot=bot,
+                message=message,
+                state=state,
+                files=files,
+                archive_name=file_name,
+                code_processor=code_processor,
+                context_manager=context_manager,
+                message_splitter=message_splitter,
+                feedback_logger=feedback_logger
+            )
+        else:
+            await status.edit_text('❌ Неподдерживаемый формат файла')
+        await status.delete()
+    except Exception as e:
+        main_logger.error(f"Ошибка загрузки/обработки файла {file_name}", exc_info=True)
+        await status.edit_text('⚠️ Не удалось обработать файл')
+    finally:
+        current_state = await state.get_state()
+        if current_state == 'waiting_for_file':
+            await state.set_state('waiting_for_mode')
 @dp.message(F.text.in_(get_mode_names()))  # Используем функцию get_mode_names()
 async def handle_mode_selection(message: types.Message, state: FSMContext, context_manager: ContextManager):
     mode_title = message.text
@@ -129,7 +293,12 @@ async def handle_mode_selection(message: types.Message, state: FSMContext, conte
 
 
 @dp.message(StateFilter(UserState.waiting_for_code))
-async def generate_message(message: types.Message, state: FSMContext, code_processor: CodeProcessor, context_manager: ContextManager):
+async def generate_message(
+    message: types.Message,
+    state: FSMContext,
+    code_processor: CodeProcessor,
+    context_manager: ContextManager
+):
     user_text = message.text
     user_id = message.from_user.id
     username = message.from_user.username
@@ -140,67 +309,74 @@ async def generate_message(message: types.Message, state: FSMContext, code_proce
     data = await state.get_data()
     selected_mode = data.get('selected_mode', 'Ревью Кода')
 
-    main_logger.info(f'Получено сообщение: {user_text[:100]}... от {username} в режиме {selected_mode}')
-    request_logger.info(f'message from {user_id} in mode {selected_mode}: {user_text[:200]}...')
+    main_logger.info(f'Получен код от {username} в режиме {selected_mode}')
+    
     try:
         await context_manager.save_context(user_id, user_text, selected_mode)
         await bot.send_chat_action(message.chat.id, 'typing')
         await asyncio.sleep(0.1)
-        main_logger.debug(f'Генерация ответа для пользователя {user_id}')
+        
         waiting_response = await message.answer('⏳ Анализирую код...')
+        
         result = await code_processor.process(
             code=user_text,
             mode=selected_mode,
-            user_id=user_id
+            user_id=user_id,
+            is_from_file=False
         )
+        
         if not result['success']:
             await waiting_response.edit_text(f'❌ {result["message"]}')
             return
+        
         response = result['message']
-
-        last_sent_message = None
-
-        if len(response) > 4000:
-            chunks = [response[i:i+4000] for i in range(0,len(response), 4000)]
+        
+        # Удаляем сообщение "Анализирую код..."
+        try:
             await waiting_response.delete()
-
-            for i, chunk in enumerate(chunks, 1):
-                prefix = f'*[Часть {i}/{len(chunks)}]*\n' if len(chunks) > 1 else ''
-                text = prefix + chunk 
-                try:
-                    sent_message = await message.answer(text, parse_mode='Markdown')
-                    last_sent_message = sent_message
-                    if i == len(chunks):
-                        await sent_message.edit_reply_markup(reply_markup=create_feedback_keyboard(sent_message.message_id))
-                except TelegramBadRequest as e:
-                    if 'parse entities' in str(e).lower():
-                        safe = escape_markdown_outside_code_blocks(text)
-                        sent_message = await message.answer(safe, parse_mode='Markdown')
-                        last_sent_message = sent_message
-                        if i == len(chunks):
-                            await sent_message.edit_reply_markup(reply_markup=create_feedback_keyboard(sent_message.message_id))
-                    else:
-                        raise
-        else:
+        except:
+            pass
+        
+        # Используем умный сплиттер
+        message_parts = message_splitter.split_message(response)
+        
+        # Отправляем все части
+        sent_messages = []
+        for i, part in enumerate(message_parts):
             try:
-                await waiting_response.edit_text(response, parse_mode='Markdown')
-                last_sent_message = waiting_response
-                await waiting_response.edit_reply_markup(reply_markup=create_feedback_keyboard(waiting_response.message_id))
+                # Добавляем номер части, если частей больше одной
+                if len(message_parts) > 1:
+                    prefix = f'*[Сообщение {i+1}/{len(message_parts)}]*\n'
+                    part = prefix + part
+                
+                sent_message = await message.answer(part, parse_mode='Markdown')
+                sent_messages.append(sent_message)
+                
             except TelegramBadRequest as e:
                 if 'parse entities' in str(e).lower():
-                    safe = escape_markdown_outside_code_blocks(response)
-                    try:
-                        await waiting_response.delete()
-                    except:
-                        pass
+                    safe = escape_markdown_outside_code_blocks(part)
+                    if len(message_parts) > 1:
+                        prefix = f'*[Сообщение {i+1}/{len(message_parts)}]*\n'
+                        safe = prefix + safe
+                    
                     sent_message = await message.answer(safe, parse_mode='Markdown')
-                    last_sent_message = sent_message
-                    await sent_message.edit_reply_markup(reply_markup=create_feedback_keyboard(sent_message.message_id))
+                    sent_messages.append(sent_message)
                 else:
                     raise
-        main_logger.info(f'Ответ для {username} отправлен успешно')
+        
+        if sent_messages:
+            last_message = sent_messages[-1]
+            feedback_kb = create_feedback_keyboard(last_message.message_id)
+            if feedback_kb:
+                try:
+                    await last_message.edit_reply_markup(reply_markup=feedback_kb)
+                except Exception as e:
+                    main_logger.error(f"Ошибка добавления кнопок к сообщению {last_message.message_id}: {e}")
+        
+        main_logger.info(f'Ответ для {username} отправлен успешно, частей: {len(message_parts)}')
         request_logger.info(f'response to {username}: {response[:100]}...')
 
+        # Показываем быстрые действия для дальнейшей работы
         keyboard = create_quick_actions_keyboard(selected_mode)
         if keyboard:
             await message.answer(
@@ -208,8 +384,10 @@ async def generate_message(message: types.Message, state: FSMContext, code_proce
                 parse_mode='Markdown',
                 reply_markup=keyboard
             )
+        
         await message.answer("Выберите режим для следующего анализа:", reply_markup=kb)
         await state.set_state(UserState.waiting_for_mode)
+        
     except Exception as e:
         error_msg = f'Ошибка при обработке запроса от {username}: {e}'
         main_logger.error(error_msg, exc_info=True)
@@ -226,7 +404,7 @@ async def handle_quick_action(
 ):
     user_id = callback.from_user.id
     action_key = callback.data.replace('quick_', '')
-    
+
     # Получаем сохраненный контекст
     context = await context_manager.get_context(user_id)
     if not context:
@@ -235,7 +413,7 @@ async def handle_quick_action(
 
     mode = context.mode
     code = context.code
-    
+
     # Получаем информацию о действии из prompts
     mode_data = prompts.get_mode_by_key_or_title(mode)
     actions = mode_data.get('actions', {})
@@ -244,91 +422,82 @@ async def handle_quick_action(
     if not action_data:
         await callback.answer('⚠️ Действие не найдено')
         return
-    
-    action_prompt = action_data.get('prompt', '')
+
     button_text = action_data.get('button_text', action_key)
 
     await callback.answer('⏳ Обрабатываю...')
-    
+
     try:
         # Создаем сообщение о обработке
         processing_msg = await callback.message.answer('⏳ Выполняю выбранное действие...')
-        
+
         result = await code_processor.process(
             code=code,
             mode=f"{mode} ({action_key})",
             user_id=user_id
         )
-        
+
         main_logger.info(f'Quick action result: success={result.get("success")}, message_length={len(result.get("message", ""))}')
-        
+
         # Удаляем сообщение "Выполняю выбранное действие..."
         try:
             await processing_msg.delete()
         except:
             pass
-        
+
         if result['success']:
             response = result['message']
-            
-            # Подготавливаем текст
-            full_text = f"**Режим:** {mode}\n**Действие:** {button_text}\n\n{response}"
-            
-            # Отправляем ответ (с разбивкой если нужно)
-            if len(full_text) > 4000:
-                chunks = [full_text[i:i+4000] for i in range(0, len(full_text), 4000)]
-                
-                for i, chunk in enumerate(chunks, 1):
-                    prefix = f'*[Часть {i}/{len(chunks)}]*\n' if len(chunks) > 1 else ''
-                    text = prefix + chunk
-                    
-                    try:
-                        if i < len(chunks):
-                            # Для не-последних частей без кнопок
-                            await callback.message.answer(text, parse_mode='Markdown')
-                        else:
-                            # Для последней части с кнопками
-                            sent_msg = await callback.message.answer(
-                                text, 
-                                parse_mode='Markdown'
-                            )
-                            # Добавляем кнопки к последнему сообщению
-                            await sent_msg.edit_reply_markup(
-                                reply_markup=create_feedback_keyboard(sent_msg.message_id)
-                            )
-                    except TelegramBadRequest as e:
-                        if 'parse entities' in str(e).lower():
-                            safe = escape_markdown_outside_code_blocks(text)
-                            if i < len(chunks):
-                                await callback.message.answer(safe, parse_mode='Markdown')
-                            else:
-                                sent_msg = await callback.message.answer(safe, parse_mode='Markdown')
-                                await sent_msg.edit_reply_markup(
-                                    reply_markup=create_feedback_keyboard(sent_msg.message_id)
-                                )
-                        else:
-                            raise
-            else:
-                # Короткий ответ, отправляем с кнопками
+
+            # Подготавливаем заголовок
+            header = f"**Режим:** {mode}\n**Действие:** {button_text}\n\n"
+            full_text = header + response
+
+            # Используем умный сплиттер для всего сообщения (включая заголовок)
+            message_parts = message_splitter.split_message(full_text)
+
+            # Отправляем все части
+            sent_messages = []
+            for i, part in enumerate(message_parts):
                 try:
-                    sent_msg = await callback.message.answer(
-                        full_text,
-                        parse_mode='Markdown'
-                    )
-                    # Добавляем кнопки после отправки
-                    await sent_msg.edit_reply_markup(
-                        reply_markup=create_feedback_keyboard(sent_msg.message_id)
-                    )
+                    # Добавляем номер части, если частей больше одной
+                    if len(message_parts) > 1:
+                        prefix = f'*[Сообщение {i+1}/{len(message_parts)}]*\n'
+                        part = prefix + part
+
+                    sent_message = await callback.message.answer(part, parse_mode='Markdown')
+                    sent_messages.append(sent_message)
+
                 except TelegramBadRequest as e:
                     if 'parse entities' in str(e).lower():
-                        safe = escape_markdown_outside_code_blocks(full_text)
-                        sent_msg = await callback.message.answer(safe, parse_mode='Markdown')
-                        await sent_msg.edit_reply_markup(
-                            reply_markup=create_feedback_keyboard(sent_msg.message_id)
-                        )
+                        safe = escape_markdown_outside_code_blocks(part)
+                        if len(message_parts) > 1:
+                            prefix = f'*[Сообщение {i+1}/{len(message_parts)}]*\n'
+                            safe = prefix + safe
+
+                        sent_message = await callback.message.answer(safe, parse_mode='Markdown')
+                        sent_messages.append(sent_message)
                     else:
                         raise
-            
+
+            # Добавляем кнопки обратной связи к последнему сообщению
+            if sent_messages:
+                last_message = sent_messages[-1]
+                feedback_kb = create_feedback_keyboard(last_message.message_id)
+                if feedback_kb:
+                    try:
+                        await last_message.edit_reply_markup(reply_markup=feedback_kb)
+                    except Exception as e:
+                        main_logger.error(f"Ошибка добавления кнопок к сообщению {last_message.message_id}: {e}")
+
+            # Отправляем новое сообщение с быстрыми действиями для текущего режима
+            keyboard = create_quick_actions_keyboard(mode)
+            if keyboard:
+                await callback.message.answer(
+                    f"🎯 *Другие действия с этим кодом (режим: {mode}):*",
+                    parse_mode='Markdown',
+                    reply_markup=keyboard
+                )
+
             # Логируем использование быстрого действия
             await feedback_logger.log_feedback(
                 user_id=user_id,
@@ -345,12 +514,12 @@ async def handle_quick_action(
         else:
             # Если ошибка обработки, показываем ее
             await callback.message.answer(f"❌ Ошибка: {result['message']}")
-            
+
     except Exception as e:
         error_msg = f'Ошибка при обработке быстрого действия {action_key} от пользователя {user_id}: {e}'
         main_logger.error(error_msg, exc_info=True)
         error_logger.error(error_msg, exc_info=True)
-        
+
         # Пытаемся отправить сообщение об ошибке
         try:
             await callback.message.answer(f'⚠️ При обработке быстрого действия произошла ошибка')
@@ -417,7 +586,6 @@ async def handle_detalied_feedback(
     )
 
     await message.answer('✅ Спасибо за развернутый отзыв! Это поможет улучшить бота.')
-    await state.set_state(UserState.using_context)
     
 @dp.message()
 async def handle_any_message(
@@ -427,8 +595,13 @@ async def handle_any_message(
     context_manager: ContextManager
 ):
     user_text = message.text
-    user_id = message.from_user.id
-
+    if not user_text:
+        return
+    if user_text.startswith('/'):
+        return
+    system_buttons = ['📎 Загрузить файл', '📁 Мой код', '❓ Помощь', '⚙️ Настройки', 'Ревью Кода', 'Добавление комментариев', 'Объяснить код']
+    if user_text in system_buttons:
+        return
     if len(user_text.strip()) > 20 and ' ' in user_text:
         await state.update_data(selected_mode='Ревью Кода')
         await state.set_state(UserState.waiting_for_code)

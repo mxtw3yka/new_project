@@ -9,7 +9,7 @@ def get_mode_names():
 kb = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text='Ревью Кода'), KeyboardButton(text='Добавление комментариев')],
-        [KeyboardButton(text='Объяснить код')],
+        [KeyboardButton(text='Объяснить код'), KeyboardButton(text='📎 Загрузить файл')],
         [KeyboardButton(text='📁 Мой код'), KeyboardButton(text='❓ Помощь')]
     ],
     resize_keyboard=True,

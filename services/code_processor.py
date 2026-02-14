@@ -16,6 +16,7 @@ class CodeProcessor:
         ]
         if not lines:
             return False #Если нет ни одной значимой строки значит это не код
+            self.logger.debug("looks_like_code: нет значимых строк")
         code_keywords = [
         # Общие конструкции
         'def ', 'class ', 'if ', 'for ', 'while ', 'return ',
@@ -40,26 +41,39 @@ class CodeProcessor:
             self,
             code: str,
             mode: str,
-            user_id: Optional[int] = None
+            user_id: Optional[int] = None,
+            is_from_file: bool = False
     ) -> Dict[str, any]:
-        self.logger.info(f'Начата обработка кода для user_{user_id}, режим: {mode}')
+        self.logger.info(f'Начата обработка кода для user_{user_id}, режим: {mode}, is_from_file={is_from_file}, длина кода={len(code)}')
+        print(f"🔍 CodeProcessor.process: user={user_id}, is_from_file={is_from_file}, code_len={len(code)}")
         try:
             if not code or code.strip() == '':
+                self.logger.warning(f"Пустой код от user_{user_id}")
                 return {
                     'success': False,
                     'message': 'Код не может быть пустым'
                 }
             if len(code) < config.min_message_len:
+                self.logger.warning(f"Код слишком короткий ({len(code)} < {config.min_message_len}) от user_{user_id}")
                 return {
                     'success': False,
                     'message': f'Код слишком короткий. Минимум: {config.min_message_len}'
                 }
-            if len(code) > config.max_message_len:
+            if is_from_file:
+                max_allowed = 1500000
+                self.logger.info(f"Режим файла: максимальный размер = {max_allowed} (для текста было бы {config.max_message_len})")
+            else:
+                max_allowed = config.max_message_len
+                self.logger.info(f"Режим текста: максимальный размер = {max_allowed}")
+            if len(code) > max_allowed:
+                self.logger.warning(f"Код слишком длинный: {len(code)} > {max_allowed} (is_from_file={is_from_file})")
                 return {
                     'success': False,
-                    'message': f'Код слишком длинный. Максимум: {config.max_message_len} символов'
+                    'message': f'Код слишком длинный. Максимум: {max_allowed} символов'
                 }
+            
             if not self.looks_like_code(code):
+                self.logger.warning(f"Код не похож на код (user_{user_id})")
                 return {
                     'success': False,
                     'message': 'Это не похоже на программный код'
