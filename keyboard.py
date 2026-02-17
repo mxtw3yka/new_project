@@ -9,13 +9,19 @@ def get_mode_names():
 kb = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text='Ревью Кода'), KeyboardButton(text='Добавление комментариев')],
-        [KeyboardButton(text='Объяснить код'), KeyboardButton(text='📎 Загрузить файл')],
+        [KeyboardButton(text='Объяснить код')],
         [KeyboardButton(text='📁 Мой код'), KeyboardButton(text='❓ Помощь')]
     ],
     resize_keyboard=True,
     one_time_keyboard=False
 )
-
+upload_kb = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text='📎 Загрузить файл')]
+    ],
+    resize_keyboard=True,
+    one_time_keyboard=True
+)
 def create_quick_actions_keyboard(mode: str) -> InlineKeyboardMarkup:
     """Создает клавиатуру быстрых действий на основе данных из prompts"""
     # Находим данные режима по названию или ключу

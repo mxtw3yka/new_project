@@ -107,13 +107,11 @@ def get_mode_by_key_or_title(key_or_title: str):
     return MODES.get('code_review', {})
 
 def get_mode_by_title(title: str):
-    """Найти режим по его названию (title)"""
     for mode_key, mode_data in MODES.items():
-        if mode_data.get('title') == title:
+        if mode_data.get('title') == title: 
             return mode_key, mode_data
     return None, None
 
 def get_mode_title_by_key(key: str):
-    """Получить название режима по его ключу"""
     mode_data = MODES.get(key, {})
     return mode_data.get('title', key)

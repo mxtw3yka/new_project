@@ -4,7 +4,7 @@ from aiogram.filters import Command, StateFilter
 import asyncio
 import os
 from logger import main_logger, error_logger, request_logger
-from keyboard import kb, create_quick_actions_keyboard, create_feedback_keyboard, get_mode_names
+from keyboard import kb, create_quick_actions_keyboard, create_feedback_keyboard, get_mode_names, upload_kb
 from config import config
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -36,29 +36,6 @@ class UserState(StatesGroup):
 bot = Bot(token=config.token)
 storage = MemoryStorage()
 dp = Dispatcher(storage=storage)
-@dp.update.outer_middleware()
-async def log_all_updates(handler, event, data):
-    user_id = None
-    text_or_type = "—"
-
-    if event.message:
-        user_id = event.message.from_user.id
-        if event.message.text:
-            text_or_type = repr(event.message.text)
-        elif event.message.document:
-            text_or_type = f"document: {event.message.document.file_name or 'без имени'}"
-        elif event.message.photo:
-            text_or_type = "photo"
-        # можно добавить voice, video, sticker и т.д.
-        else:
-            text_or_type = "другое сообщение"
-
-    elif event.callback_query:
-        user_id = event.callback_query.from_user.id
-        text_or_type = f"callback: {event.callback_query.data}"
-
-    print(f"📨 Получено: {text_or_type} от {user_id}")
-    return await handler(event, data)
 
 code_processor = CodeProcessor(logger=main_logger)
 context_manager = ContextManager()
@@ -266,7 +243,7 @@ async def handle_mode_selection(message: types.Message, state: FSMContext, conte
     context = await context_manager.get_context(user_id)
 
     if context:
-        await context_manager.save_context(user_id, context.code, mode_title)
+        await context_manager.save_context(user_id, context.code, mode_title, is_from_file=context.is_from_file, language=context.language)
         keyboard = create_quick_actions_keyboard(mode_title)
         if keyboard:
             await message.answer(
@@ -288,7 +265,7 @@ async def handle_mode_selection(message: types.Message, state: FSMContext, conte
         await message.answer(
             f'Выбран режим: *{mode_title}*\n\nТеперь отправьте ваш код для анализа',
             parse_mode='Markdown',
-            reply_markup=types.ReplyKeyboardRemove()
+            reply_markup=upload_kb
         )
 
 
@@ -434,7 +411,9 @@ async def handle_quick_action(
         result = await code_processor.process(
             code=code,
             mode=f"{mode} ({action_key})",
-            user_id=user_id
+            user_id=user_id,
+            action_key=action_key,
+            is_from_file=context.is_from_file
         )
 
         main_logger.info(f'Quick action result: success={result.get("success")}, message_length={len(result.get("message", ""))}')

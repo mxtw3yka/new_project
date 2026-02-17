@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import patch, AsyncMock, Mock
+from unittest.mock import patch, AsyncMock, Mock, ANY
 from aiogram import types
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -42,6 +42,8 @@ class TestBotIntegration:
         mock_context = AsyncMock()
         mock_context.code = 'def test(): pass'
         mock_context.mode = 'Ревью Кода'
+        mock_context.is_from_file = False
+        mock_context.language = 'python'
 
         mock_context_manager = AsyncMock()
         mock_context_manager.get_context.return_value = mock_context
@@ -55,8 +57,13 @@ class TestBotIntegration:
                 mock_context_manager
             )
 
-            mock_context_manager.save_context.assert_called_once_with(123, mock_context.code, 'Ревью Кода')
-
+            mock_context_manager.save_context.assert_called_once_with(
+                123,
+                mock_context.code,
+                'Ревью Кода',
+                language='python',
+                is_from_file=False
+            )
             message.answer.assert_called_once()
             assert 'сохраненный код' in message.answer.call_args[0][0].lower()
 
@@ -72,6 +79,8 @@ class TestBotIntegration:
         mock_context = AsyncMock()
         mock_context.code = 'def test(): pass'
         mock_context.mode = 'Ревью Кода'
+        mock_context.is_from_file = False
+        mock_context.language = 'python'
 
         mock_context_manager = AsyncMock()
         mock_context_manager.get_context.return_value = mock_context

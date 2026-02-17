@@ -103,7 +103,8 @@ async def process_single_file(
     data = await state.get_data()
     mode = data.get('selected_mode', 'Ревью Кода')
 
-    await context_manager.save_context(user_id, code, mode)
+    # ✅ Передаём is_from_file=True
+    await context_manager.save_context(user_id, code, mode, is_from_file=True)
 
     status_msg = await message.answer('⏳ Анализирую код...')
 
@@ -119,8 +120,6 @@ async def process_single_file(
 
         response = result['message']
         main_logger.info(f"Результат обработки: success={result.get('success')}, message_length={len(result.get('message', '')) if result.get('success') else 0}")
-        if not result.get('success'):
-            main_logger.warning(f"Ошибка при обработке файла {file_name}: {result.get('message')}")
         parts = message_splitter.split_message(response)
         sent_messages = await _send_parts(message, parts)
 
@@ -167,7 +166,8 @@ async def process_archive(
     )
 
     first_name, first_code = files[0]
-    await context_manager.save_context(user_id, first_code, mode)
+    # ✅ Передаём is_from_file=True
+    await context_manager.save_context(user_id, first_code, mode, is_from_file=True)
 
     result = await code_processor.process(code=first_code, mode=mode, user_id=user_id, is_from_file=True)
 

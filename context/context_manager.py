@@ -10,20 +10,22 @@ class UserContext:
     mode: str
     timestamp: datetime
     metadata: Dict
+    is_from_file: bool = False
 
 class ContextManager:
     def __init__(self):
         self.user_contexts: Dict[int, UserContext] = {}
         self.expiry_time = timedelta(minutes=30)
         self.lock = asyncio.Lock()
-    async def save_context(self, user_id: int, code: str, mode: str, language: Optional[str] = None):
+    async def save_context(self, user_id: int, code: str, mode: str, language: Optional[str] = None, is_from_file: bool = False):
         async with self.lock:
             self.user_contexts[user_id] = UserContext(
                 code=code,
                 language=language or self._detect_language(code),
                 mode=mode,
                 timestamp=datetime.now(),
-                metadata={}
+                metadata={},
+                is_from_file=is_from_file
             )        
     async def get_context(self, user_id: int) -> Optional[UserContext]:
         async with self.lock:
