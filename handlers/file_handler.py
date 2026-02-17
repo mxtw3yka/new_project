@@ -1,4 +1,3 @@
-# file_handler.py
 import os
 import zipfile
 import tarfile
@@ -15,6 +14,7 @@ from utils.splitter import MessageSplitter
 from keyboard import create_feedback_keyboard, create_quick_actions_keyboard, kb as main_kb
 import prompts
 import asyncio
+from services.exeptions import CodeValidationError
 
 CODE_EXTENSIONS = {'.py', '.js', '.java', '.cpp', '.c', '.go', '.rs', '.php', '.rb', '.txt'}
 MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -79,7 +79,8 @@ async def _send_parts(target: types.Message, parts: List[str]) -> List[types.Mes
             if 'parse entities' in str(e).lower():
                 safe = escape_markdown_outside_code_blocks(part)
                 if len(parts) > 1:
-                    safe = f'*[Сообщение {i+1}/{len(parts)}]*\n' + safe
+                    # Убеждаемся, что префикс не дублируется при ошибке парсинга
+                    safe = safe if safe.startswith('*[Сообщение') else f'*[Сообщение {i+1}/{len(parts)}]*\n' + safe
                 sent = await target.answer(safe, parse_mode='Markdown')
                 sent_messages.append(sent)
             else:
@@ -98,47 +99,46 @@ async def process_single_file(
     message_splitter: MessageSplitter,
     feedback_logger
 ):
-    main_logger.info(f'📄 Обработка файла: {file_name}, размер: {len(code)} символов, is_from_file=True')
+    main_logger.info(f'📄 Обработка файла: {file_name}, user: {message.from_user.id}')
     user_id = message.from_user.id
     data = await state.get_data()
     mode = data.get('selected_mode', 'Ревью Кода')
 
-    # ✅ Передаём is_from_file=True
     await context_manager.save_context(user_id, code, mode, is_from_file=True)
+    status_msg = await message.answer('⏳ Анализирую код файла...')
 
-    status_msg = await message.answer('⏳ Анализирую код...')
+    # Исправлено: получаем словарь и проверяем успех
+    result = await code_processor.process(
+        code=code,
+        mode=mode,
+        user_id=user_id,
+        is_from_file=True
+    )
+    
+    await status_msg.delete()
 
-    try:
-        main_logger.debug(f"Вызов code_processor.process с параметрами: mode={mode}, user_id={user_id}, is_from_file=True")
-        result = await code_processor.process(code=code, mode=mode, user_id=user_id, is_from_file=True)
+    if not result.get('success'):
+        await message.answer(f"❌ Ошибка анализа файла: {result.get('message', 'Неизвестная ошибка')}")
+        return
 
-        await status_msg.delete()
+    header = f'**Анализ файла:** `{file_name}`\n\n'
+    full_text = header + result['message']
+    
+    parts = message_splitter.split_message(full_text)
+    sent_messages = await _send_parts(message, parts)
+    
+    if sent_messages:
+        last = sent_messages[-1]
+        fb_kb = create_feedback_keyboard(last.message_id)
+        if fb_kb:
+            await last.edit_reply_markup(reply_markup=fb_kb)
 
-        if not result['success']:
-            await message.answer(f"❌ {result['message']}")
-            return
-
-        response = result['message']
-        main_logger.info(f"Результат обработки: success={result.get('success')}, message_length={len(result.get('message', '')) if result.get('success') else 0}")
-        parts = message_splitter.split_message(response)
-        sent_messages = await _send_parts(message, parts)
-
-        if sent_messages:
-            last = sent_messages[-1]
-            kb = create_feedback_keyboard(last.message_id)
-            if kb:
-                await last.edit_reply_markup(reply_markup=kb)
-
-        quick_kb = create_quick_actions_keyboard(mode)
-        if quick_kb:
-            await message.answer("🎯 *Что сделать дальше?*", parse_mode='Markdown', reply_markup=quick_kb)
-
-        await message.answer('Выберите режим для следующего анализа:', reply_markup=main_kb)
-        await state.set_state('waiting_for_mode')
-
-    except Exception as e:
-        main_logger.error(f"Ошибка обработки одиночного файла {file_name}", exc_info=True)
-        await status_msg.edit_text("⚠️ Произошла ошибка при анализе файла")
+    quick_kb = create_quick_actions_keyboard(mode)
+    if quick_kb:
+        await message.answer("🎯 *Что сделать дальше?*", parse_mode='Markdown', reply_markup=quick_kb)
+    
+    await message.answer('Выберите режим для следующего анализа:', reply_markup=main_kb)
+    await state.set_state('waiting_for_mode')
 
 
 async def process_archive(
@@ -153,45 +153,46 @@ async def process_archive(
     feedback_logger
 ):
     if not files:
-        await message.answer('❌ В архиве не найдено поддерживаемых файлов с кодом.')
-        return
+        raise CodeValidationError('В архиве не найдено поддерживаемых файлов с кодом')
 
     user_id = message.from_user.id
     data = await state.get_data()
     mode = data.get('selected_mode', 'Ревью Кода')
 
-    file_list = '\n'.join([f"📄 {name} ({len(code)} симв.)" for name, code in files])
+    # Ограничиваем список файлов в сообщении, если их слишком много
+    display_files = files[:10]
+    file_list = '\n'.join([f"📄 {name} ({len(code)} симв.)" for name, code in display_files])
+    if len(files) > 10:
+        file_list += f"\n... и еще {len(files) - 10} файлов"
+
     status_msg = await message.answer(
-        f'📦 Архив {archive_name}\nНайдено файлов: {len(files)}\n\n{file_list}\n\n⏳ Анализирую первый файл...'
+        f'📦 Архив: `{archive_name}`\nНайдено подходящих файлов: {len(files)}\n\n{file_list}\n\n⏳ Анализирую первый файл...'
     )
 
     first_name, first_code = files[0]
-    # ✅ Передаём is_from_file=True
     await context_manager.save_context(user_id, first_code, mode, is_from_file=True)
 
     result = await code_processor.process(code=first_code, mode=mode, user_id=user_id, is_from_file=True)
 
     await status_msg.delete()
 
-    if not result['success']:
-        await message.answer(f"❌ Ошибка анализа {first_name}: {result['message']}")
-        return
+    if not result.get('success'):
+        await message.answer(f"❌ Ошибка анализа первого файла ({first_name}): {result.get('message')}")
+    else:
+        header = f'**Анализ файла из архива:** `{first_name}`\n\n'
+        full_text = header + result['message']
+        parts = message_splitter.split_message(full_text)
+        sent_messages = await _send_parts(message, parts)
 
-    header = f'**Анализ файла:** `{first_name}`\n\n'
-    full_text = header + result['message']
-    parts = message_splitter.split_message(full_text)
-    sent_messages = await _send_parts(message, parts)
+        if sent_messages:
+            last = sent_messages[-1]
+            fb_kb = create_feedback_keyboard(last.message_id)
+            if fb_kb:
+                await last.edit_reply_markup(reply_markup=fb_kb)
 
-    if sent_messages:
-        last = sent_messages[-1]
-        kb = create_feedback_keyboard(last.message_id)
-        if kb:
-            await last.edit_reply_markup(reply_markup=kb)
-
-    # Если файлов больше одного — предлагаем выбрать следующий
     if len(files) > 1:
         await message.answer(
-            "📂 Выберите следующий файл для анализа (пока эта функция в разработке)",
+            "📂 В архиве есть другие файлы. Вы можете отправить их по одному или выбрать новый режим.",
             reply_markup=main_kb
         )
 

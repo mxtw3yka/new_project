@@ -16,9 +16,9 @@ class TestCodeProcessor:
 
     @pytest.mark.parametrize(
         'code,expected_error', [
-            ('', 'Код не может быть пустым'),
+            ('', 'Вы прислали пустой файл или сообщение.'),
             ('x = 3', 'Код слишком короткий'),
-            ('a' * 5000, 'Код слишком длинный')
+            ('a' * 5000, 'Код слишком длинный для анализа.')
         ])
     @pytest.mark.asyncio
     async def test_process_validation_errors(self, code, expected_error):
@@ -53,14 +53,13 @@ class TestCodeProcessor:
             )
             assert result['success'] is True
             assert 'message' in result
-            assert 'token_used' in result
+            assert 'token_used' not in result
             assert 'error' not in result
             assert result['message'] == mock_response
             
             mock_generate.assert_called_once()
             call_args = mock_generate.call_args[0][0]
             
-            # Используем новую функцию для получения данных режима
             mode_data = prompts.get_mode_by_key_or_title(test_mode)
             expected_description = mode_data['description']
             assert expected_description.lower() in call_args.lower()
@@ -87,8 +86,7 @@ class TestCodeProcessor:
             )
             assert result['success'] is False
             assert 'внутренняя ошибка' in result['message'].lower()
-            assert 'error' in result
-            assert result['error'] == str(test_exception)
+            assert 'error' not in result
 
     @pytest.mark.parametrize('mode, expected_description', [
         ('Ревью Кода', 'Сделай code review этого кода. Укажи на ошибки и антипаттерны.'),
@@ -104,7 +102,6 @@ class TestCodeProcessor:
         assert test_code in prompt
         assert '```' in prompt
         
-        # Используем новую функцию для получения данных режима
         mode_data = prompts.get_mode_by_key_or_title(mode)
         assert mode_data['description'] in prompt
     
