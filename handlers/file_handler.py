@@ -3,7 +3,7 @@ import zipfile
 import tarfile
 from io import BytesIO
 from typing import List, Tuple
-
+from zipfile import BadZipFile
 from aiogram import types
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
@@ -22,14 +22,19 @@ MAX_FILE_SIZE = 10 * 1024 * 1024
 
 async def _extract_from_zip(zip_content: BytesIO) -> List[Tuple[str, str]]:
     codes = []
-    with zipfile.ZipFile(zip_content) as zf:
-        for name in zf.namelist():
-            if os.path.splitext(name)[1].lower() in CODE_EXTENSIONS:
-                try:
-                    content = zf.read(name).decode('utf-8')
-                    codes.append((name, content))
-                except:
+    try:
+        with zipfile.ZipFile(zip_content) as zf:
+            for name in zf.namelist():
+                if not any(name.endswith(ext) for ext in CODE_EXTENSIONS):
                     continue
+                with zf.open(name) as f:
+                    content_bytes = f.read(MAX_FILE_SIZE + 1)
+                    if len(content_bytes) > MAX_FILE_SIZE:
+                        continue
+                    content = content_bytes.decode('utf-8', errors='ignore')
+                    codes.append((name, content))
+    except BadZipFile:
+        raise
     return codes
 
 
@@ -103,10 +108,16 @@ async def process_single_file(
     user_id = message.from_user.id
     data = await state.get_data()
     mode = data.get('selected_mode', 'Ревью Кода')
-
+    try:
+        if isinstance(code, bytes):
+            code_text = code.decode('utf-8')
+        else:
+            code_text = code
+    except UnicodeDecodeError:
+        await message.answer("❌ Ошибка: Не удалось прочитать файл в кодировке UTF-8.")
+        return
     await context_manager.save_context(user_id, code, mode, is_from_file=True)
     status_msg = await message.answer('⏳ Анализирую код файла...')
-
     # Исправлено: получаем словарь и проверяем успех
     result = await code_processor.process(
         code=code,
@@ -131,7 +142,7 @@ async def process_single_file(
         last = sent_messages[-1]
         fb_kb = create_feedback_keyboard(last.message_id)
         if fb_kb:
-            await last.edit_reply_markup(reply_markup=fb_kb)
+            last.edit_reply_markup(reply_markup=fb_kb)
 
     quick_kb = create_quick_actions_keyboard(mode)
     if quick_kb:

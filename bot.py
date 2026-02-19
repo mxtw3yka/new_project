@@ -28,6 +28,7 @@ from handlers.file_handler import (
 from io import BytesIO
 from aiogram.types import BufferedInputFile
 from services.exeptions import AppError, CodeValidationError
+from zipfile import BadZipFile
 
 class UserState(StatesGroup):
     waiting_for_mode = State()
@@ -63,6 +64,15 @@ async def cmd_start(message: types.Message, state: FSMContext):
     request_logger.info(f"Command: /start from user_id: {message.from_user.id}")
     await state.set_state(UserState.waiting_for_mode)
     await message.answer(prompts.TEXTS['start'], reply_markup=kb, parse_mode='Markdown')
+
+@dp.message(Command('cancel'), StateFilter('*'))
+async def cancel_handler(message: types.Message, state: FSMContext):
+    current_state = await state.get_state()
+    if current_state is None:
+        return
+    await state.clear()
+    await message.answer("🚫 Действие отменено. Возвращаемся в начало.")
+    await state.set_state('waiting_for_mode')
 
 @dp.message(Command('help'))
 async def cmd_help(message: types.Message, state: FSMContext):
@@ -161,8 +171,16 @@ async def handle_document(message: types.Message, state: FSMContext, code_proces
                 await status.edit_text('❌ Не удалось прочитать файл. Используйте кодировку UTF-8.')
                 return
         elif ext == '.zip':
-            files = await _extract_from_zip(BytesIO(file_bytes))
-            await process_archive(bot, message, state, files, file_name, code_processor, context_manager, message_splitter, feedback_logger)
+            try:
+                files = await _extract_from_zip(BytesIO(file_bytes))
+                if not files:
+                    await status.edit_text("❌ В архиве не найдено подходящих файлов.")
+                    return
+                await process_archive(bot, message, state, files, file_name, code_processor, context_manager, message_splitter, feedback_logger)
+            except BadZipFile:
+                await status.edit_text('❌ Файл поврежден или не является ZIP-архивом.')
+                return
+                
         elif ext in ('.tar', '.gz', '.tar.gz'):
             files = await _extract_from_tar(BytesIO(file_bytes), file_name)
             await process_archive(bot, message, state, files, file_name, code_processor, context_manager, message_splitter, feedback_logger)
