@@ -4,10 +4,12 @@ from config import config
 from generate import generate
 import prompts
 from services.exeptions import CodeValidationError, LLMServiceError
+from utils.hashing import compute_hash
 
 class CodeProcessor:
-    def __init__(self, logger: Optional[logging.Logger] = None):
+    def __init__(self, logger: Optional[logging.Logger] = None, redis_client=None):
         self.logger = logger or logging.getLogger(__name__)
+        self.redis = redis_client
         self.logger.info('CodeProcessor инициализирован')
 
     def looks_like_code(self, code: str) -> bool:
@@ -75,25 +77,51 @@ class CodeProcessor:
                 self.logger.warning(f"Код не похож на код (user_{user_id})")
                 raise CodeValidationError('Это не похоже на программный код. Пожалуйста проверьте формат.')
 
-            # Формирование промпта и запрос к генерации
-            prompt = self._build_prompt(code, mode)
-            response = await generate(prompt, mode)
-
-            if not response:
-                self.logger.error(f"Пустой ответ от генерации для user_{user_id}")
-                return {'success': False, 'message': 'Нейросеть вернула пустой ответ.'}
-
-            self.logger.info(f'Успешная обработка для user_{user_id}, длина ответа: {len(response)}')
-            return {'success': True, 'message': response}
-
         except CodeValidationError as e:
             self.logger.warning(f"Ошибка валидации для user_{user_id}: {e}")
             return {'success': False, 'message': str(e)}
+        cache_key = None
+        if self.redis:
+            try:
+                cache_key = self._make_cache_key(code, mode, action_key)
+                cached = await self.redis.get(cache_key)
+                if cached:
+                    self.logger.info(f'Cache hit for user_{user_id}, key={cache_key}')
+                    return {
+                        'success': True,
+                        'message': cached,
+                        'cached': True
+                    }
+                else: self.logger.info(f'Cache miss for user_{user_id}')
+            except Exception as e:
+                self.logger.error(f'Ошибка при обращении к Redis: {e}')
+        try:
+            prompt = self._build_prompt(code, mode)
+            response = await generate(prompt, mode)
+            if not response:
+                self.logger.error(f'Пустой ответ от генерации для user_{user_id}')
+                return {'success': False, 'message': 'Нейросеть вернула пустой ответ'}
+            if self.redis and cache_key:
+                try:
+                    await self.redis.setex(cache_key, config.cache_ttl, response)
+                    self.logger.info(f'Ответ сохранен в кэш, key={cache_key}')
+                except Exception as e:
+                    self.logger.error(f'Не удалось сохранить ответ в кэш: {e}')
+            self.logger.info(f'Успешная обработка для user_{user_id}, длина ответа: {len(response)}')
+            return {'success': True, 'message': response}
+        except LLMServiceError as e:
+            self.logger.error(f'Ошибка LLM сервиса: {e}')
+            return {'success': False, 'message': str(e)}
         except Exception as e:
-            self.logger.error(f'Ошибка обработки для user_{user_id}: {e}', exc_info=True)
-            return {'success': False, 'message': 'Внутренняя ошибка сервера. Попробуйте позже.'}
-
+            self.logger.error(f'Необработанная ошибка обработки для user_{user_id}: {e}', exc_info=True)
+            return {'success': False, 'message': 'Внутренняя ошибка сервера. Попробуйте позже'}
     def _build_prompt(self, code: str, mode: str) -> str:
         mode_data = prompts.get_mode_by_key_or_title(mode)
         description = mode_data.get('description', 'Проанализируй этот код')
         return f'{description}\n\nКод:\n```\n{code}\n```'
+    def _make_cache_key(self, code: str, mode: str, action_key: Optional[str]) -> str:
+        code_hash = compute_hash(code)
+        base = f'{config.cache_prefix}:{code_hash}:{mode}'
+        if action_key:
+            base+=f':{action_key}'
+        return base

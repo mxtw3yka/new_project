@@ -47,7 +47,7 @@ bot = Bot(token=config.token)
 storage = RedisStorage.from_url(redis_url)
 dp = Dispatcher(storage=storage)
 
-code_processor = CodeProcessor(logger=main_logger)
+code_processor = CodeProcessor(logger=main_logger, redis_client=redis_client)
 context_manager = ContextManager(redis_client)
 feedback_logger = FeedbackLogger()
 message_splitter = MessageSplitter(max_len=4000)
