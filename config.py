@@ -1,6 +1,6 @@
 import os
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -13,6 +13,10 @@ class BotConfig:
     max_message_len: int
     api_key: str
     min_message_len: int
+    redis_host: str
+    redis_port: int
+    redis_db: int
+    redis_password: Optional[str]
 
     @classmethod
     def from_env(cls):
@@ -30,6 +34,10 @@ class BotConfig:
                     admin_ids.append(int(admin_id.strip()))
                 except ValueError:
                     print(f'Предупреждение: некорректный ID администратора: {admin_id}')
+        redis_host = os.getenv('REDIS_HOST', 'localhost')
+        redis_port = int(os.getenv('REDIS_PORT', 6379))
+        redis_db = int(os.getenv('REDIS_DB', 0))
+        redis_password = os.getenv('REDIS_PASSWORD', 735812)
         return cls(
             token=token,
             admin_ids=admin_ids,
@@ -37,6 +45,10 @@ class BotConfig:
             max_message_len=int(os.getenv('MAX_MESSAGE_LEN','4000')),
             api_key=api_key,
             min_message_len = int(os.getenv('MIN_MESSAGE_LEN','20')),
+            redis_host=redis_host,
+            redis_port=redis_port,
+            redis_db=redis_db,
+            redis_password=redis_password,
         )
 
 try:

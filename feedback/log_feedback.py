@@ -45,4 +45,3 @@ class FeedbackLogger:
 
 feedback_logger = FeedbackLogger()
 
-

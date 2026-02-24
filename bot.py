@@ -8,7 +8,7 @@ from keyboard import kb, create_quick_actions_keyboard, create_feedback_keyboard
 from config import config
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.redis import RedisStorage
 from services.code_processor import CodeProcessor
 from utils.markdown import escape_markdown_outside_code_blocks
 from context.context_manager import ContextManager
@@ -29,6 +29,7 @@ from io import BytesIO
 from aiogram.types import BufferedInputFile
 from services.exeptions import AppError, CodeValidationError
 from zipfile import BadZipFile
+import redis.asyncio as aioredis
 
 class UserState(StatesGroup):
     waiting_for_mode = State()
@@ -36,12 +37,18 @@ class UserState(StatesGroup):
     waiting_for_feedback = State()
     waiting_for_file = State()
 
+
+redis_url = f"redis://{config.redis_host}:{config.redis_port}/{config.redis_db}"
+if config.redis_password:
+    redis_url = f"redis://:{config.redis_password}@{config.redis_host}:{config.redis_port}/{config.redis_db}"
+redis_client = aioredis.from_url(redis_url, decode_responses=True)
+
 bot = Bot(token=config.token)
-storage = MemoryStorage()
+storage = RedisStorage.from_url(redis_url)
 dp = Dispatcher(storage=storage)
 
 code_processor = CodeProcessor(logger=main_logger)
-context_manager = ContextManager()
+context_manager = ContextManager(redis_client)
 feedback_logger = FeedbackLogger()
 message_splitter = MessageSplitter(max_len=4000)
 
