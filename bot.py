@@ -223,53 +223,100 @@ async def handle_mode_selection(message: types.Message, state: FSMContext, conte
         await message.answer(f'Выбран режим: *{mode_title}*\n\nТеперь отправьте ваш код для анализа', parse_mode='Markdown', reply_markup=upload_kb)
 
 @dp.message(StateFilter(UserState.waiting_for_code))
-async def generate_message(message: types.Message, state: FSMContext, code_processor: CodeProcessor, context_manager: ContextManager):
-    user_text = message.text
-    if not user_text or user_text.startswith('/'): return
-    
+async def generate_message(
+    message: types.Message,
+    state: FSMContext,
+    code_processor: CodeProcessor,
+    context_manager: ContextManager,
+    message_splitter: MessageSplitter,
+):
+    user_text = message.text.strip()
+    if not user_text or user_text.startswith('/'):
+        return
+
     data = await state.get_data()
     selected_mode = data.get('selected_mode', 'Ревью Кода')
-    
+
+    if not selected_mode:
+        await message.answer('❌ Не выбран режим. Выберите из меню.', reply_markup=kb)
+        await state.set_state(UserState.waiting_for_mode)
+        return
+
+    if not code_processor.looks_like_code(user_text):
+        await message.answer(
+            "🤔 Это не похоже на программный код.\n\n"
+            "Я понимаю код, который содержит:\n"
+            "• def / function / class / public void\n"
+            "• переменные, циклы, условия\n"
+            "• операторы = += -> : // и т.п.\n\n",
+            reply_markup=kb
+        )
+        await state.set_state(UserState.waiting_for_mode)
+        return
+
     try:
-        await context_manager.save_context(message.from_user.id, user_text, selected_mode)
-        waiting_response = await message.answer('⏳ Анализирую код...')
-        
-        result = await code_processor.process(code=user_text, mode=selected_mode, user_id=message.from_user.id, is_from_file=False)
-        
-        try: await waiting_response.delete()
-        except: pass
-        
+        language = context_manager._detect_language(user_text)
+        await context_manager.save_context(
+            message.from_user.id,
+            user_text,
+            selected_mode,
+            language=language
+        )
+
+        waiting_msg = await message.answer("⏳ Анализирую код...")
+
+        result = await code_processor.process(
+            code=user_text,
+            mode=selected_mode,
+            user_id=message.from_user.id,
+            is_from_file=False
+        )
+
+        await waiting_msg.delete()
+
         if not result['success']:
-            await message.answer(f"❌ Ошибка: {result['message']}")
+            await message.answer(f"❌ {result['message']}")
             return
 
-        message_parts = message_splitter.split_message(result['message'])
+        # отправка разбитого ответа
+        parts = message_splitter.split_message(result['message'])
         sent_messages = []
-        for i, part in enumerate(message_parts):
-            if len(message_parts) > 1:
-                part = f'*[Сообщение {i+1}/{len(message_parts)}]*\n' + part
-            
+
+        for i, part in enumerate(parts):
+            text = part
+            if len(parts) > 1:
+                text = f"*[Часть {i+1}/{len(parts)}]*\n\n{text}"
+
             try:
-                sent = await message.answer(part, parse_mode='Markdown')
+                sent = await message.answer(text, parse_mode="Markdown")
             except TelegramBadRequest:
-                sent = await message.answer(escape_markdown_outside_code_blocks(part), parse_mode='Markdown')
+                sent = await message.answer(
+                    escape_markdown_outside_code_blocks(text),
+                    parse_mode="Markdown"
+                )
             sent_messages.append(sent)
 
         if sent_messages:
-            feedback_kb = create_feedback_keyboard(sent_messages[-1].message_id)
-            if feedback_kb:
-                await sent_messages[-1].edit_reply_markup(reply_markup=feedback_kb)
+            last_msg = sent_messages[-1]
+            fb_kb = create_feedback_keyboard(last_msg.message_id)
+            if fb_kb:
+                await last_msg.edit_reply_markup(reply_markup=fb_kb)
 
-        keyboard = create_quick_actions_keyboard(selected_mode)
-        if keyboard:
-            await message.answer("🎯 *Что сделать дальше?:*", parse_mode='Markdown', reply_markup=keyboard)
-        
-        await message.answer("Выберите режим для следующего анализа:", reply_markup=kb)
-        await state.set_state(UserState.waiting_for_mode)
-        
+        quick_kb = create_quick_actions_keyboard(selected_mode)
+        if quick_kb:
+            await message.answer(
+                "🎯 *Что сделать дальше?*",
+                parse_mode="Markdown",
+                reply_markup=quick_kb
+            )
+
     except Exception as e:
         error_logger.error(f"Ошибка в generate_message: {e}", exc_info=True)
-        await message.answer('⚠️ При генерации произошла ошибка.')
+        await message.answer("⚠️ Что-то пошло не так при обработке...")
+
+    finally:
+        await state.set_state(UserState.waiting_for_mode)
+        await message.answer("Выберите режим для следующего анализа:", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith('quick_'))
 async def handle_quick_action(callback: types.CallbackQuery, state: FSMContext, code_processor: CodeProcessor, context_manager: ContextManager, feedback_logger: FeedbackLogger):
