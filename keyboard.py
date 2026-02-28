@@ -1,57 +1,68 @@
-from aiogram.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
-import prompts
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from prompts import get_mode_by_key_or_title, MODES
 
 def get_mode_names():
-    """Возвращает список названий режимов для кнопок"""
-    return [mode_data.get('title', mode_key) for mode_key, mode_data in prompts.MODES.items()]
+    return [mode_data.get('title', mode_key) for mode_key, mode_data in MODES.items()]
 
-# Создаем основную клавиатуру
-kb = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text='Ревью Кода'), KeyboardButton(text='Добавление комментариев')],
-        [KeyboardButton(text='Объяснить код')],
-        [KeyboardButton(text='📁 Мой код'), KeyboardButton(text='❓ Помощь')]
-    ],
-    resize_keyboard=True,
-    one_time_keyboard=False
-)
-upload_kb = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text='📎 Загрузить файл')]
-    ],
-    resize_keyboard=True,
-    one_time_keyboard=True
-)
-def create_quick_actions_keyboard(mode: str) -> InlineKeyboardMarkup:
-    """Создает клавиатуру быстрых действий на основе данных из prompts"""
-    # Находим данные режима по названию или ключу
-    mode_data = prompts.get_mode_by_key_or_title(mode)
+def main_menu() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="Ревью кода", callback_data="mode:code_review"),
+            InlineKeyboardButton(text="Добавить комментарии", callback_data="mode:add_comments"),
+        ],
+        [
+            InlineKeyboardButton(text="Объяснить код", callback_data="mode:explain_code"),
+            InlineKeyboardButton(text="📁 Мой код", callback_data="my_code"),
+        ],
+        [
+            InlineKeyboardButton(text="❓ Помощь", callback_data="help"),
+            InlineKeyboardButton(text="📎 Загрузить файл", callback_data="upload_file"),
+        ],
+    ])
+    return kb
+
+def quick_actions_keyboard(mode_title: str) -> InlineKeyboardMarkup:
+    mode_data = get_mode_by_key_or_title(mode_title)
     actions = mode_data.get('actions', {})
     
-    if not actions:
-        return None
+    buttons = []
+    row = []
     
-    keyboard = []
-    for action_key, action_data in actions.items():
-        keyboard.append([
-            InlineKeyboardButton(
-                text=action_data.get('button_text', action_key),
-                callback_data=f"quick_{action_key}"
-            )
-        ])
+    for key, data in actions.items():
+        text = data.get('button_text', key)
+        row.append(InlineKeyboardButton(text=text, callback_data=f"action:{key}"))
+        
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
     
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+    if row:  # остаток, если нечётное количество
+        buttons.append(row)
+    
+    buttons.append([
+        InlineKeyboardButton(text="🔙 Назад в меню", callback_data="back_main")
+    ])
+    
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def create_feedback_keyboard(message_id: int = None) -> InlineKeyboardMarkup:
-    """Создает кнопки обратной связи"""
-    # Если message_id не передан, создаем кнопки без него
-    if message_id is None:
+def cancel_inline_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")]
+    ])
+
+def feedback_kb(message_id: int = None) -> InlineKeyboardMarkup:
+    if message_id:
         return InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="👍", callback_data="feedback_good"),
-            InlineKeyboardButton(text="👎", callback_data="feedback_bad")
+            InlineKeyboardButton(text="👍", callback_data=f"feedback_good_{message_id}"),
+            InlineKeyboardButton(text="👎", callback_data=f"feedback_bad_{message_id}")
         ]])
-    
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="👍", callback_data=f"feedback_good_{message_id}"),
-        InlineKeyboardButton(text="👎", callback_data=f"feedback_bad_{message_id}")
+        InlineKeyboardButton(text="👍", callback_data="feedback_good"),
+        InlineKeyboardButton(text="👎", callback_data="feedback_bad")
     ]])
+
+def my_code_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔄 Очистить", callback_data="clear_code")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")]
+    ])

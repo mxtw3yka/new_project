@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from logger import main_logger
 from utils.markdown import escape_markdown_outside_code_blocks
 from utils.splitter import MessageSplitter
-from keyboard import create_feedback_keyboard, create_quick_actions_keyboard, kb as main_kb
+from keyboard import feedback_kb, quick_actions_keyboard, main_menu as main_kb
 import prompts
 import asyncio
 from services.exeptions import CodeValidationError
@@ -102,7 +102,8 @@ async def process_single_file(
     code_processor,
     context_manager,
     message_splitter: MessageSplitter,
-    feedback_logger
+    feedback_logger,
+    status: types.Message = None
 ):
     main_logger.info(f'📄 Обработка файла: {file_name}, user: {message.from_user.id}')
     user_id = message.from_user.id
@@ -117,16 +118,12 @@ async def process_single_file(
         await message.answer("❌ Ошибка: Не удалось прочитать файл в кодировке UTF-8.")
         return
     await context_manager.save_context(user_id, code, mode, is_from_file=True)
-    status_msg = await message.answer('⏳ Анализирую код файла...')
-    # Исправлено: получаем словарь и проверяем успех
     result = await code_processor.process(
         code=code,
         mode=mode,
         user_id=user_id,
         is_from_file=True
     )
-    
-    await status_msg.delete()
 
     if not result.get('success'):
         await message.answer(f"❌ Ошибка анализа файла: {result.get('message', 'Неизвестная ошибка')}")
@@ -140,15 +137,14 @@ async def process_single_file(
     
     if sent_messages:
         last = sent_messages[-1]
-        fb_kb = create_feedback_keyboard(last.message_id)
+        fb_kb = feedback_kb(last.message_id)
         if fb_kb:
             last.edit_reply_markup(reply_markup=fb_kb)
 
-    quick_kb = create_quick_actions_keyboard(mode)
+    quick_kb = quick_actions_keyboard(mode)
     if quick_kb:
         await message.answer("🎯 *Что сделать дальше?*", parse_mode='Markdown', reply_markup=quick_kb)
     
-    await message.answer('Выберите режим для следующего анализа:', reply_markup=main_kb)
     await state.set_state('waiting_for_mode')
 
 
@@ -197,19 +193,19 @@ async def process_archive(
 
         if sent_messages:
             last = sent_messages[-1]
-            fb_kb = create_feedback_keyboard(last.message_id)
+            fb_kb = feedback_kb(last.message_id)
             if fb_kb:
                 await last.edit_reply_markup(reply_markup=fb_kb)
 
     if len(files) > 1:
         await message.answer(
             "📂 В архиве есть другие файлы. Вы можете отправить их по одному или выбрать новый режим.",
-            reply_markup=main_kb
+            reply_markup=main_kb()
         )
 
-    quick_kb = create_quick_actions_keyboard(mode)
+    quick_kb = quick_actions_keyboard(mode)
     if quick_kb:
         await message.answer("🎯 *Действия с текущим файлом*", parse_mode='Markdown', reply_markup=quick_kb)
 
-    await message.answer("Выберите режим для следующего анализа:", reply_markup=main_kb)
+    await message.answer("Выберите режим для следующего анализа:", reply_markup=main_kb())
     await state.set_state('waiting_for_mode')

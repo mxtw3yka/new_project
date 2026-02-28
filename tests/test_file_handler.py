@@ -4,7 +4,7 @@ from handlers.file_handler import _extract_from_zip, process_single_file, MAX_FI
 from io import BytesIO
 from typing import List, Tuple
 from zipfile import ZipFile, ZIP_DEFLATED, BadZipFile
-
+from aiogram.fsm.context import FSMContext
 
 @pytest.mark.asyncio
 async def test_extract_from_zip():
@@ -230,23 +230,40 @@ async def test_handle_document_state_consistency(state_mock):
     state_mock.set_state.assert_called_with('waiting_for_mode')
 
 @pytest.mark.asyncio
-async def test_handle_document_download_error(state_mock):
+async def test_handle_document_download_error():
     from bot import handle_document
+    from unittest.mock import AsyncMock, MagicMock, patch
     message = AsyncMock()
+    message.document = AsyncMock()
     message.document.file_size = 5000
     message.document.file_name = 'test.py'
+    message.document.file_id = 'file_id'
+    message.from_user.id = 123
+    state_mock = AsyncMock(spec=FSMContext)
+    state_mock.get_state = AsyncMock(return_value='UserState:waiting_for_file')
+    state_mock.set_state = AsyncMock()
+    state_mock.get_data = AsyncMock(return_value={'selected_mode': 'Ревью Кода'})
     status_mock = AsyncMock()
+    status_mock.edit_text = AsyncMock()
     message.answer.return_value = status_mock
-
-    # Имитируем падение сети при скачивании
-    with patch('aiogram.Bot.get_file', side_effect=Exception("Telegram Timeout")):
-        await handle_document(message, state_mock, AsyncMock(), AsyncMock(), MagicMock(), AsyncMock())
-
-    # Проверяем, что статус обновился на ошибку
-    sent_texts = [call.args[0].lower() for call in status_mock.edit_text.call_args_list]
-    assert any("не удалось" in m or "ошибка" in m for m in sent_texts)
-    # И состояние сбросилось
-    state_mock.set_state.assert_called_with('waiting_for_mode')
+    code_processor = AsyncMock()
+    context_manager = AsyncMock()
+    message_splitter = MagicMock()
+    feedback_logger = AsyncMock()
+    with patch('bot.bot.get_file', side_effect=Exception("Download error")):
+        await handle_document(
+            message, 
+            state_mock, 
+            code_processor, 
+            context_manager, 
+            message_splitter, 
+            feedback_logger
+        )
+    status_mock.edit_text.assert_called_once()
+    error_text = status_mock.edit_text.call_args[0][0].lower()
+    assert any(word in error_text for word in ['не удалось', 'ошибка'])
+    code_processor.process.assert_not_called()
+    context_manager.save_context.assert_not_called()
 
 @pytest.mark.asyncio
 async def test_extract_from_zip_preserves_paths():
