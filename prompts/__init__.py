@@ -55,60 +55,73 @@ MODES = {
     }
 }
 
-# Системные промпты для ИИ
 SYSTEM_PROMPTS = {
-    "default": '''Ты опытный senior разработчик. Отвечай на русском языке.
-Форматируй ответ в Markdown для Telegram: используй *жирный* для заголовков, `код` для имён переменных/функций, блоки ```python или ``` для примеров кода (с указанием языка для подсветки синтаксиса). Закрывай все теги: каждая * должна иметь пару, каждый ` — пару.''',
-
-    "code_review": '''Ты senior разработчик, проводящий code review. Будь конструктивным, указывай на проблемы и предлагай решения.''',
-
-    "add_comments": '''Ты пишешь комментарии к коду для других разработчиков. Комментарии должны быть полезными, краткими и понятными.''',
-
-    "explain_code": '''Ты объясняешь код новичкам. Объясняй просто и понятно, используй аналогии из реальной жизни.'''
+    "default": '''You are an experienced senior developer.
+IMPORTANT: ALWAYS respond in Russian, even if the code or user message is in English.
+Format your answer in Markdown for Telegram: use **bold** for headers, `backticks` for variable/function names, and fenced code blocks with language tags (e.g., ```python ... ```).
+Close all tags: every * must have a pair, every ` must have a pair. ALWAYS strictly follow these formatting and language instructions.''',
+    "code_review": '''You are a senior developer conducting a code review.
+IMPORTANT: ALWAYS respond in Russian, even if the code or user message is in English.
+Format your answer in Markdown for Telegram: use **bold** for headers, `backticks` for variable/function names, and fenced code blocks with language tags.
+Be constructive, point out issues, and suggest solutions.
+ALWAYS strictly follow these formatting and language instructions.''',
+    "add_comments": '''You are adding comments to code for other developers.
+IMPORTANT: ALWAYS respond in Russian, even if the code or user message is in English.
+Format your answer in Markdown for Telegram: use **bold** for headers, `backticks` for variable/function names, and fenced code blocks with language tags.
+Comments should be helpful, concise, and clear.
+ALWAYS strictly follow these formatting and language instructions.''',
+    "explain_code": '''You are explaining code to beginners. Explain simply and clearly, using analogies from real life.
+IMPORTANT: ALWAYS respond in Russian, even if the code or user message is in English.
+Format your answer in Markdown for Telegram: use **bold** for headers, `backticks` for variable/function names, and fenced code blocks with language tags.
+ALWAYS strictly follow these formatting and language instructions.'''
 }
 
-# Тексты для бота
 TEXTS = {
-    "start": '''🤖 *Code Review Assistant*
-Готов помочь с анализом вашего кода!
-
-*Что умею:*
-✓ Проверять синтаксис и логику
-✓ Находить ошибки и антипаттерны
-✓ Предлагать улучшения
-✓ Проверять соответствие стандартам
-✓ Работать с контекстом (запоминаю ваш код)
-
-Выберите режим:''',
-
-    "help": '''🤖 *Code Review Assistant - Помощь*
-
-*Основные команды:*
-/start - Начать работу
-/last - Показать последний сохраненный код
-/clear - Очистить контекст и начать заново
-/help - Эта справка
-
-*Режимы:*
-• Ревью Кода - поиск ошибок и улучшений
+    "start": '''👋 Привет, {username}!
+Добро пожаловать в CodexMIREA — AI-наставника, который поможет разобрать твой код, найти ошибки и сделать его лучше 🚀
+Я умею:
+🔍 Делать ревью кода
+🧠 Объяснять сложные участки простыми словами
+📂 Анализировать файлы и архивы проектов
+💬 Помогать подготовиться к защите или собеседованию
+Просто отправь код, файл или архив — и начнём работу.
+━━━━━━━━━━━━━━━
+📢 Новости, обновления и новые фичи:
+👉 [Подписаться на канал](https://t.me/Codex_MIREA)
+━━━━━━━━━━━━━━━
+Готов? Отправляй свой код 👨‍💻
+''',
+    "help": '''🤖 CodexMIREA - Справка
+Основные команды:
+📁 Мой код - Показать последний сохраненный код
+🔄 Очистить - Очистить контекст и начать заново
+Режимы:
+• Ревью кода - поиск ошибок и улучшений
 • Добавление комментариев - документация кода
 • Объяснить код - объяснение для понимания
-
-*Быстрые действия:*
+Быстрые действия:
 После отправки кода появятся кнопки для уточнения задачи'''
 }
 
+def get_mode_key_by_title(title: str) -> str:
+    title = title.strip()
+    for key, data in MODES.items():
+        if data.get("title", "").strip() == title:
+            return key.strip()
+    return "code_review"
+
 def get_mode_by_key_or_title(key_or_title: str):
+    key_or_title = key_or_title.strip()
     if key_or_title in MODES:
         return MODES[key_or_title]
     for mode_key, mode_data in MODES.items():
-        if mode_data.get('title') == key_or_title:
+        if mode_data.get('title', '').strip() == key_or_title:
             return mode_data
     return MODES.get('code_review', {})
 
 def get_mode_by_title(title: str):
     for mode_key, mode_data in MODES.items():
-        if mode_data.get('title') == title: 
+        if mode_data.get('title', '').strip() == title.strip():
             return mode_key, mode_data
     return None, None
 

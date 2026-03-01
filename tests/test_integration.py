@@ -26,7 +26,7 @@ class TestBotIntegration:
 
             message.answer.assert_called_once()
             call_args = message.answer.call_args
-            assert 'Code Review Assistant' in call_args[0][0]
+            assert 'CodexMIREA' in call_args[0][0]
             assert call_args[1]['parse_mode'] == 'Markdown'
 
     @pytest.mark.asyncio

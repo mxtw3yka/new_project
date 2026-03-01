@@ -45,18 +45,18 @@ class ContextManager:
     def _detect_language(self, code: str) -> str:
         code_lower = code.lower()
         if '#include' in code_lower or 'int main' in code_lower or 'std::' in code_lower:
-            return 'c/c++'
+            return 'C++'
         elif '<?php' in code_lower or '$' in code_lower:
-            return 'php'
+            return 'PHP'
         elif 'def ' in code_lower or 'import ' in code_lower or 'print(' in code_lower:
             if "#include" not in code_lower:
-                return 'python'
+                return 'Python'
         elif 'function ' in code_lower or 'const ' in code_lower or 'let ' in code_lower:
-            return 'javascript'
+            return 'JavaScript'
         elif 'public class' in code_lower or 'void ' in code_lower:
             if 'cout' not in code_lower and 'cin' not in code_lower and 'using namespace' not in code_lower:
-                return 'java'
+                return 'Java'
         if 'cout' in code_lower or 'cin' in code_lower or 'using namespace' in code_lower:
-            return 'c/c++'
+            return 'C++'
         else:
             return 'text'

@@ -6,7 +6,6 @@ from context.context_manager import ContextManager
 
 @pytest.fixture
 async def redis_client():
-    """Создаёт фейковый Redis клиент для тестов."""
     client = FakeRedis(decode_responses=True)
     yield client
     await client.flushall()  # очистка после каждого теста
@@ -58,11 +57,11 @@ def test_detect_language(redis_client):
     cm = ContextManager(redis_client)
 
     test_cases = [
-        ("def hello(): pass", "python"),
-        ("function test() {}", "javascript"),
-        ("public class Test {}", "java"),
-        ("<?php echo 'test';", "php"),
-        ("#include <stdio.h>", "c/c++"),
+        ("def hello(): pass", "Python"),
+        ("function test() {}", "JavaScript"),
+        ("public class Test {}", "Java"),
+        ("<?php echo 'test';", "PHP"),
+        ("#include <stdio.h>", "C++"),
         ("просто текст", "text"),
     ]
 

@@ -7,11 +7,11 @@ def get_mode_names():
 def main_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="Ревью кода", callback_data="mode:code_review"),
-            InlineKeyboardButton(text="Добавить комментарии", callback_data="mode:add_comments"),
+            InlineKeyboardButton(text="👀 Ревью кода", callback_data="mode:code_review"),
+            InlineKeyboardButton(text="✏️ Добавить комментарии", callback_data="mode:add_comments"),
         ],
         [
-            InlineKeyboardButton(text="Объяснить код", callback_data="mode:explain_code"),
+            InlineKeyboardButton(text="👨‍🏫 Объяснить код", callback_data="mode:explain_code"),
             InlineKeyboardButton(text="📁 Мой код", callback_data="my_code"),
         ],
         [
@@ -36,7 +36,7 @@ def quick_actions_keyboard(mode_title: str) -> InlineKeyboardMarkup:
             buttons.append(row)
             row = []
     
-    if row:  # остаток, если нечётное количество
+    if row:
         buttons.append(row)
     
     buttons.append([

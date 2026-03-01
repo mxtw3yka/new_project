@@ -96,7 +96,7 @@ class CodeProcessor:
             except Exception as e:
                 self.logger.error(f'Ошибка при обращении к Redis: {e}')
         try:
-            prompt = self._build_prompt(code, mode)
+            prompt = self._build_prompt(code, mode, action_key)
             response = await generate(prompt, mode)
             if not response:
                 self.logger.error(f'Пустой ответ от генерации для user_{user_id}')
@@ -115,10 +115,18 @@ class CodeProcessor:
         except Exception as e:
             self.logger.error(f'Необработанная ошибка обработки для user_{user_id}: {e}', exc_info=True)
             return {'success': False, 'message': 'Внутренняя ошибка сервера. Попробуйте позже'}
-    def _build_prompt(self, code: str, mode: str) -> str:
+    def _build_prompt(self, code: str, mode: str, action_key:Optional[str] = None) -> str:
         mode_data = prompts.get_mode_by_key_or_title(mode)
-        description = mode_data.get('description', 'Проанализируй этот код')
-        return f'{description}\n\nКод:\n```\n{code}\n```'
+        if action_key and mode_data and 'actions' in mode_data:
+            action_data = mode_data.get('actions', {}).get(action_key, {})
+            if action_data and 'prompt' in action_data:
+                description = action_data['prompt']
+            else:
+                description = mode_data.get('descrtiption', 'Проанализируй этот код')
+        else:
+            description = mode_data.get('description', 'Проанализируй этот код')
+        return f'{description}\n\nКод:\n```\n{code}\n```'    
+    
     def _make_cache_key(self, code: str, mode: str, action_key: Optional[str]) -> str:
         code_hash = compute_hash(code)
         base = f'{config.cache_prefix}:{code_hash}:{mode}'
