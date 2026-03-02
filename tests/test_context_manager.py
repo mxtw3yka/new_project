@@ -8,7 +8,7 @@ from context.context_manager import ContextManager
 async def redis_client():
     client = FakeRedis(decode_responses=True)
     yield client
-    await client.flushall()  # очистка после каждого теста
+    await client.flushall()
 
 @pytest.mark.asyncio
 async def test_save_and_get_context(redis_client):
@@ -31,14 +31,14 @@ async def test_save_and_get_context(redis_client):
 @pytest.mark.asyncio
 async def test_context_expiration(redis_client):
     cm = ContextManager(redis_client)
-    cm.expiry_time = timedelta(seconds=1)  # увеличиваем до 1 секунды
+    cm.expiry_time = timedelta(seconds=1)
 
     await cm.save_context(123, "code", "mode")
 
     context = await cm.get_context(123)
     assert context is not None
 
-    await asyncio.sleep(1.2)  # ждём чуть больше секунды
+    await asyncio.sleep(1.2)
 
     context2 = await cm.get_context(123)
     assert context2 is None

@@ -2,21 +2,44 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from prompts import get_mode_by_key_or_title, MODES
 
 def get_mode_names():
-    return [mode_data.get('title', mode_key) for mode_key, mode_data in MODES.items()]
+    return [mode_data.get('title', mode_key).strip() for mode_key, mode_data in MODES.items()]
 
-def main_menu() -> InlineKeyboardMarkup:
+def main_menu(has_context: bool = False) -> InlineKeyboardMarkup:
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="👀 Ревью кода", callback_data="mode:code_review"),
-            InlineKeyboardButton(text="✏️ Добавить комментарии", callback_data="mode:add_comments"),
-        ],
-        [
-            InlineKeyboardButton(text="👨‍🏫 Объяснить код", callback_data="mode:explain_code"),
+            InlineKeyboardButton(text="📎 Загрузить файл", callback_data="upload_file"),
             InlineKeyboardButton(text="📁 Мой код", callback_data="my_code"),
         ],
         [
             InlineKeyboardButton(text="❓ Помощь", callback_data="help"),
-            InlineKeyboardButton(text="📎 Загрузить файл", callback_data="upload_file"),
+        ],
+    ])
+    if has_context:
+        analysis_row = [
+            InlineKeyboardButton(text="🔍 Ревью кода", callback_data="analysis:code_review"),
+            InlineKeyboardButton(text="⚡ Оптимизация", callback_data="analysis:optimization"),
+        ]
+        analysis_row2 = [
+            InlineKeyboardButton(text="🧠 Объяснить код", callback_data="analysis:explain"),
+            InlineKeyboardButton(text="📝 Комментарии", callback_data="analysis:comments"),
+        ]
+        kb.inline_keyboard.insert(0, analysis_row2)
+        kb.inline_keyboard.insert(0, analysis_row)
+    
+    return kb
+
+def quick_analysis_keyboard() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🔍 Ревью", callback_data="analysis:code_review"),
+            InlineKeyboardButton(text="⚡ Оптимизация", callback_data="analysis:optimization"),
+        ],
+        [
+            InlineKeyboardButton(text="🧠 Объяснить", callback_data="analysis:explain"),
+            InlineKeyboardButton(text="📝 Комментарии", callback_data="analysis:comments"),
+        ],
+        [
+            InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_main"),
         ],
     ])
     return kb
@@ -24,25 +47,20 @@ def main_menu() -> InlineKeyboardMarkup:
 def quick_actions_keyboard(mode_title: str) -> InlineKeyboardMarkup:
     mode_data = get_mode_by_key_or_title(mode_title)
     actions = mode_data.get('actions', {})
-    
     buttons = []
     row = []
-    
     for key, data in actions.items():
-        text = data.get('button_text', key)
-        row.append(InlineKeyboardButton(text=text, callback_data=f"action:{key}"))
+        text = data.get('button_text', key).strip()
+        row.append(InlineKeyboardButton(text=text, callback_data=f"action:{key.strip()}"))
         
         if len(row) == 2:
             buttons.append(row)
             row = []
-    
     if row:
         buttons.append(row)
-    
     buttons.append([
-        InlineKeyboardButton(text="🔙 Назад в меню", callback_data="back_main")
+        InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_main")
     ])
-    
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def cancel_inline_kb() -> InlineKeyboardMarkup:

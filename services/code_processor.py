@@ -53,7 +53,6 @@ class CodeProcessor:
             f'action_key={action_key}, is_from_file={is_from_file}, длина кода={len(code)}'
         )
         try:
-            # Валидация
             if not code or code.strip() == '':
                 self.logger.warning(f"Пустой код от user_{user_id}")
                 raise CodeValidationError('Вы прислали пустой файл или сообщение.')
@@ -133,3 +132,48 @@ class CodeProcessor:
         if action_key:
             base+=f':{action_key}'
         return base
+    async def quick_summary(self, code: str, language: str) -> Dict[str, any]:
+        self.logger.info(f'Генерация quick_summary для языка {language}, длина кода={len(code)}')
+        try:
+            prompt = prompts.QUICK_SUMMARY_PROMPT.format(code=code)
+            response = await generate(prompt, mode='quick_summary')
+            if not response:
+                return {'success': False, "message": 'Не удалось получить сводку'}
+            summary_data = self._parse_summary(response)
+            return {
+                'success': True,
+                'message': response,
+                'bugs_count': summary_data.get('bugs', 0),
+                'antipatterns_count': summary_data.get('antipatterns', 0),
+                'complexity': summary_data.get('complexity', 'средняя')
+            }
+        except Exception as e:
+            self.logger.error(f'Ошибка в quick_actions_summary: {e}', exc_info=True)
+            return {'success': False, "message": 'Ошибка при генерации сводки'}
+    
+    def _parse_summary(self, text: str) -> Dict:
+        result = {'bugs': 0, 'antipatterns': 0, 'complexity': 'средняя'}
+        try:
+            import re
+            lines = text.split('\n')
+            for line in lines:
+                line_lower = line.lower()
+                if 'багов' in line_lower:
+                    match = re.search(r'(\d+)', line)
+                    if match:
+                        result['bugs'] = int(match.group(1))
+                elif 'антипаттернов' in line_lower or 'плохих практик' in line_lower:
+                    match = re.search(r'(\d+)', line)
+                    if match:
+                        result['antipatterns'] = int(match.group(1))
+                elif 'сложность:' in line_lower:
+                    if 'высокая' in line_lower:
+                        result['complexity'] = 'высокая'
+                    elif 'выше средней' in line_lower:
+                        result['complexity'] = 'выше средней'
+                    elif 'низкая' in line_lower:
+                        result['complexity'] = 'низкая'
+        except:
+            pass
+        
+        return result
