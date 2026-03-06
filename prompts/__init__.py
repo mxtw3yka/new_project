@@ -76,21 +76,16 @@ MODES = {
 SYSTEM_PROMPTS = {
     "default": '''You are an experienced senior developer.
 IMPORTANT: ALWAYS respond in Russian, even if the code or user message is in English.
-Format your answer in Markdown for Telegram: use **bold** for headers, `backticks` for variable/function names, and fenced code blocks with language tags.
+Format your answer in Markdown for Telegram: use bold for headers, `backticks` for variable/function names, and fenced code blocks with language tags.
 Close all tags: every * must have a pair, every ` must have a pair. ALWAYS strictly follow these formatting and language instructions.''',
-    
     "code_review": '''You are a senior developer conducting a code review. 
 IMPORTANT: ALWAYS respond in Russian. Format your answer in Markdown. Be constructive, point out issues, and suggest solutions.''',
-    
     "optimization": '''You are a performance optimization expert. 
 IMPORTANT: ALWAYS respond in Russian. Focus on algorithmic complexity, memory usage, and code efficiency.''',
-    
     "explain": '''You are a teacher explaining code to students. 
 IMPORTANT: ALWAYS respond in Russian. Explain simply and clearly, using analogies from real life.''',
-    
     "comments": '''You are adding comments to code for other developers. 
 IMPORTANT: ALWAYS respond in Russian. Comments should be helpful, concise, and clear.''',
-
     "quick_summary": '''You are a senior developer making a quick code summary.
 IMPORTANT: ALWAYS respond in Russian. Follow the exact format provided in the user message.'''
 }
@@ -103,7 +98,6 @@ TEXTS = {
 🧠 Объяснять сложные участки простыми словами
 📂 Анализировать файлы и архивы проектов
 💬 Помогать подготовиться к защите или собеседованию
-
 Просто отправь код, файл или архив — и начнём работу.
 ━━━━━━━━━━━━━━━
 📢 Новости, обновления и новые фичи:
@@ -115,38 +109,32 @@ TEXTS = {
 Основные команды:
 📁 Мой код - Показать последний сохраненный код
 🔄 Очистить - Очистить контекст и начать заново
-
 Режимы:
 • Ревью кода - поиск ошибок и улучшений
 • Добавление комментариев - документация кода
 • Объяснить код - объяснение для понимания
-
 Быстрые действия:
 После отправки кода появятся кнопки для уточнения задачи'''
 }
 
 QUICK_SUMMARY_PROMPT = """
 Ты — очень опытный senior-разработчик, который делает сверхбыстрый обзор кода.
-
 Твоя ЕДИНСТВЕННАЯ задача — ответить ТОЛЬКО в следующем формате (ни единого символа больше):
-
 🔎 Нашёл:
 • X потенциальных багов
 • Y антипаттернов / плохих практик
 • сложность: [низкая/средняя/выше средней/высокая]
-
 Что разобрать?
-
 ⛔ СТРОГИЕ ПРАВИЛА:
-1. НЕ пиши никаких объяснений, примеров, кода или исправлений
-2. НЕ добавляй секции "Основные замечания", "Комментарии", "Итог" и т.п.
-3. НЕ используй другие заголовки, абзацы или текст ПОСЛЕ блока "Что разобрать?"
-4. Числа X, Y должны быть реалистичными (0–5)
-5. Всегда отвечай на русском
-6. Оцени именно тот код, который дан ниже
-
+НЕ пиши никаких объяснений, примеров, кода или исправлений
+НЕ добавляй секции "Основные замечания", "Комментарии", "Итог" и т.п.
+НЕ используй другие заголовки, абзацы или текст ПОСЛЕ блока "Что разобрать?"
+Числа X, Y должны быть реалистичными (0–5)
+Всегда отвечай на русском
+Оцени именно тот код, который дан ниже
 {code}
 """
+
 def get_mode_key_by_title(title: str) -> str:
     title = title.strip()
     for key, data in MODES.items():
@@ -173,32 +161,19 @@ def get_mode_title_by_key(key: str):
     mode_data = MODES.get(key, {})
     return mode_data.get('title', key)
 
-def get_mode_by_action(action_key: str) -> str:
-    action_to_mode = {
-        "code_review": "Ревью Кода",
-        "optimization": "Оптимизация",
-        "explain": "Объяснить код",
-        "comments": "Добавление комментариев",
-    }
-    return action_to_mode.get(action_key, "Ревью Кода")
-
 def get_mode_by_action_key(action_key: str) -> str:
     action_to_mode = {
-        # Ревью Кода
-        "check_syntax": "Ревью Кода",
-        "find_bugs": "Ревью Кода",
-        "assess_complexity": "Ревью Кода",
-        # Оптимизация
-        "performance": "Оптимизация",
-        "memory": "Оптимизация",
-        "clean_code": "Оптимизация",
-        # Объяснить код
-        "explain_logic": "Объяснить код",
-        "explain_algorithm": "Объяснить код",
-        "explain_beginner": "Объяснить код",
-        # Добавление комментариев
-        "detailed_comments": "Добавление комментариев",
-        "key_points": "Добавление комментариев",
-        "function_docs": "Добавление комментариев",
+        "check_syntax": "code_review",
+        "find_bugs": "code_review",
+        "assess_complexity": "code_review",
+        "performance": "optimization",
+        "memory": "optimization",
+        "clean_code": "optimization",
+        "explain_logic": "explain",
+        "explain_algorithm": "explain",
+        "explain_beginner": "explain",
+        "detailed_comments": "comments",
+        "key_points": "comments",
+        "function_docs": "comments",
     }
-    return action_to_mode.get(action_key, "Ревью Кода")
+    return action_to_mode.get(action_key, "code_review")

@@ -15,3 +15,7 @@ class CodeValidationError(AppError):
 class FileProcessingError(AppError):
     def __init__(self, message: str = 'Не удалось прочитать файл. Возможно, он поврежден.'):
         super().__init__(message, log_level='ERROR')
+
+class RarNotSupportedError(AppError):
+    def __init__(self, message: str = 'RAR не поддерживается. Установите: pip install rarfile. Или отправьте архив в формате ZIP.'):
+        super().__init__(message, log_level='ERROR')

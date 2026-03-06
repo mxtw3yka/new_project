@@ -84,3 +84,16 @@ def my_code_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="🔄 Очистить", callback_data="clear_code")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")]
     ])
+
+def my_code_with_archive_kb(current_filename: str = None, archive_files: list = None, archive_name: str = None) -> InlineKeyboardMarkup:
+    keyboard = []
+    if archive_files:
+        for idx, (name, content) in enumerate(archive_files):
+            button_text = f'📄 {name}'
+            if current_filename is not None and name == current_filename:
+                button_text = f"✅ {name}"
+            keyboard.append([InlineKeyboardButton(text=button_text, callback_data=f"switch_file_idx:{idx}")])
+    keyboard.append([InlineKeyboardButton(text="🔄 Очистить", callback_data="clear_code")])
+    keyboard.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")])
+
+    return InlineKeyboardMarkup(inline_keyboard=keyboard)

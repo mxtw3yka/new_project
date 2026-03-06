@@ -5,6 +5,7 @@ from generate import generate
 import prompts
 from services.exeptions import CodeValidationError, LLMServiceError
 from utils.hashing import compute_hash
+from utils.markdown import validate_markdown_pairs
 
 class CodeProcessor:
     def __init__(self, logger: Optional[logging.Logger] = None, redis_client=None):
@@ -21,16 +22,12 @@ class CodeProcessor:
             self.logger.debug("looks_like_code: нет значимых строк")
             return False
         code_keywords = [
-            # Общие конструкции
-            'def ', 'class ', 'if ', 'for ', 'while ', 'return ',
-            'import ', 'from ', 'print', 'function', 'const ', 'let ', 'var ',
-            'public ', 'private ', 'protected ', 'void ', 'int ', 'string',
-            # Операторы и символы
+            'def', 'class', 'if', 'for', 'while', 'return',
+            'import', 'from', 'print', 'function', 'const', 'let', 'var',
+            'public', 'private', 'protected', 'void', 'int', 'string',
             '=', '==', '!=', '<', '>', '<=', '>=', '+=', '-=', '*=', '/=',
             '&&', '||', '!', '&', '|', '^', '<<', '>>',
-            # Структуры
             '{', '}', '[', ']', '(', ')', ':', ';',
-            # Типы данных
             'true', 'false', 'null', 'none', 'nan', 'inf',
         ]
         code_lower = code.lower()
@@ -79,6 +76,7 @@ class CodeProcessor:
         except CodeValidationError as e:
             self.logger.warning(f"Ошибка валидации для user_{user_id}: {e}")
             return {'success': False, 'message': str(e)}
+
         cache_key = None
         if self.redis:
             try:
@@ -91,47 +89,65 @@ class CodeProcessor:
                         'message': cached,
                         'cached': True
                     }
-                else: self.logger.info(f'Cache miss for user_{user_id}')
+                else:
+                    self.logger.info(f'Cache miss for user_{user_id}')
             except Exception as e:
                 self.logger.error(f'Ошибка при обращении к Redis: {e}')
+
         try:
             prompt = self._build_prompt(code, mode, action_key)
             response = await generate(prompt, mode)
             if not response:
                 self.logger.error(f'Пустой ответ от генерации для user_{user_id}')
                 return {'success': False, 'message': 'Нейросеть вернула пустой ответ'}
+
+            cleanup_patterns = [
+                r'⛔ СТРОГИЕ ПРАВИЛА:.*?(?=\n\n|$)',
+                r'Что разобрать\?.*?(?=\n\n|$)',
+                r'🔎 Нашёл:.*?(?=\n\n|$)',
+                r'^\d+\.\s+НЕ пиши.*?(?=\n\n|$)',
+            ]
+            import re
+            for pattern in cleanup_patterns:
+                response = re.sub(pattern, '', response, flags=re.DOTALL | re.IGNORECASE)
+                response = response.strip()
+            response = validate_markdown_pairs(response)
             if self.redis and cache_key:
                 try:
                     await self.redis.setex(cache_key, config.cache_ttl, response)
                     self.logger.info(f'Ответ сохранен в кэш, key={cache_key}')
                 except Exception as e:
                     self.logger.error(f'Не удалось сохранить ответ в кэш: {e}')
+
             self.logger.info(f'Успешная обработка для user_{user_id}, длина ответа: {len(response)}')
             return {'success': True, 'message': response}
+
         except LLMServiceError as e:
             self.logger.error(f'Ошибка LLM сервиса: {e}')
             return {'success': False, 'message': str(e)}
         except Exception as e:
             self.logger.error(f'Необработанная ошибка обработки для user_{user_id}: {e}', exc_info=True)
             return {'success': False, 'message': 'Внутренняя ошибка сервера. Попробуйте позже'}
-    def _build_prompt(self, code: str, mode: str, action_key:Optional[str] = None) -> str:
+
+    def _build_prompt(self, code: str, mode: str, action_key: Optional[str] = None) -> str:
         mode_data = prompts.get_mode_by_key_or_title(mode)
+        description = mode_data.get('description', 'Проанализируй этот код')
+
         if action_key and mode_data and 'actions' in mode_data:
             action_data = mode_data.get('actions', {}).get(action_key, {})
             if action_data and 'prompt' in action_data:
                 description = action_data['prompt']
-            else:
-                description = mode_data.get('descrtiption', 'Проанализируй этот код')
-        else:
-            description = mode_data.get('description', 'Проанализируй этот код')
-        return f'{description}\n\nКод:\n```\n{code}\n```'    
-    
+
+        system_instruction = "\n\n⚠️ ВАЖНО: Отвечай только по существу анализа. НЕ пиши системные правила, инструкции или мета-текст."
+        return f'{description}{system_instruction}\n\nКод:\n```\n{code}\n```'
+
     def _make_cache_key(self, code: str, mode: str, action_key: Optional[str]) -> str:
         code_hash = compute_hash(code)
         base = f'{config.cache_prefix}:{code_hash}:{mode}'
         if action_key:
-            base+=f':{action_key}'
+            base += f':{action_key}'
         return base
+
     async def quick_summary(self, code: str, language: str) -> Dict[str, any]:
         self.logger.info(f'Генерация quick_summary для языка {language}, длина кода={len(code)}')
         try:
@@ -139,6 +155,7 @@ class CodeProcessor:
             response = await generate(prompt, mode='quick_summary')
             if not response:
                 return {'success': False, "message": 'Не удалось получить сводку'}
+
             summary_data = self._parse_summary(response)
             return {
                 'success': True,
@@ -150,7 +167,7 @@ class CodeProcessor:
         except Exception as e:
             self.logger.error(f'Ошибка в quick_actions_summary: {e}', exc_info=True)
             return {'success': False, "message": 'Ошибка при генерации сводки'}
-    
+
     def _parse_summary(self, text: str) -> Dict:
         result = {'bugs': 0, 'antipatterns': 0, 'complexity': 'средняя'}
         try:
@@ -175,5 +192,4 @@ class CodeProcessor:
                         result['complexity'] = 'низкая'
         except:
             pass
-        
         return result
