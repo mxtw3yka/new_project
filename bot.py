@@ -975,49 +975,45 @@ async def process_quick_action(
     c: types.CallbackQuery,
     state: FSMContext,
     code_processor: CodeProcessor,
-    context_manager: ContextManager
-):
+    context_manager: ContextManager,
+    message_splitter: MessageSplitter
+):  
+    user_id = c.from_user.id
+    analysis_service = AnalysisService(code_processor, context_manager)
     _, action_key = c.data.split(":", 1)
-    context = await context_manager.get_context(c.from_user.id)
-    if not context or not context.code:
-        await c.answer('Нет кода для анализа', show_alert=True)
-        return
-
     await deactivate_previous_response_markup(
         state=state,
         chat_id=c.from_user.id,
     )
-
     await c.answer()
     status = await start_callback_status(c, state, "⏳ Выполняю...")
-    mode_key = prompts.get_mode_by_action_key(action_key)
-
     async with ChatActionSender.typing(bot=bot, chat_id=c.message.chat.id):
-        result = await code_processor.process(
-            code=context.code,
-            mode=mode_key,
-            user_id=c.from_user.id,
-            action_key=action_key,
-            is_from_file=context.is_from_file
-        )
+        result = await analysis_service.run_action_on_saved_code(user_id, action_key)
+    if not result['ok']:
+        if result['kind'] == 'missing_context':
+            await status.edit_text(result['message'])
+            return
+        elif result["kind"] == 'unknown_action':
+            await status.edit_text(result['message'])
+            return
+        elif result['kind'] == 'process_error':
+            await status.edit_text(result['message'])
+            return
+        elif result["kind"] == 'action_error':
+            await status.edit_text(result["message"])
+            return
+        else:
+            await status.edit_text('Неизвестная ошибка')
+            return
+    
+    safe_mode = result['mode_title'].replace('*', '').replace('_', '')
+    safe_action = result['button_text'].replace('*', '').replace('_', '')
 
-    if not result['success']:
-        await status.edit_text(f'Ошибка: {result["message"]}')
-        return
-
-    mode_data = prompts.get_mode_by_key_or_title(mode_key) or {}
-    action_data = mode_data.get('actions', {}).get(action_key, {})
-    button_text = action_data.get('button_text', action_key)
-    mode_title = prompts.get_mode_title_by_key(mode_key)
-
-    safe_mode = mode_title.replace('*', '').replace('_', '')
-    safe_action = button_text.replace('*', '').replace('_', '')
-
-    if should_offer_full_response_download(mode_key, action_key, button_text):
+    if should_offer_full_response_download(result['mode_key'], action_key, result["button_text"]):
         pure_language, pure_code = extract_pure_code_from_response(result['message'])
 
         if pure_code is not None:
-            ext = get_extension_by_language(pure_language or context.language)
+            ext = get_extension_by_language(pure_language or result['language'])
             filename = f"{action_key}_response.{ext}"
             file_content = pure_code
         else:
@@ -1071,7 +1067,7 @@ async def process_quick_action(
             active_response_id=download_id,
         )
 
-        actions_kb = quick_actions_keyboard(prompts.get_mode_title_by_key(mode_key))
+        actions_kb = quick_actions_keyboard(result['mode_title'])
         await c.message.answer(
             "Что дальше? ",
             reply_markup=actions_kb,
@@ -1125,7 +1121,7 @@ async def process_quick_action(
         except Exception:
             pass
 
-    actions_kb = quick_actions_keyboard(prompts.get_mode_title_by_key(mode_key))
+    actions_kb = quick_actions_keyboard(result['mode_title'])
     await c.message.answer(
         "Что дальше? ",
         reply_markup=actions_kb,

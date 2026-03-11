@@ -1,6 +1,6 @@
 from services.code_processor import CodeProcessor
 from context.context_manager import ContextManager
-
+import prompts
 class AnalysisService:
     def __init__(self, code_processor, context_manager):
         self.code_processor = code_processor
@@ -62,4 +62,55 @@ class AnalysisService:
                 'kind': 'summary_error',
                 'message': f'При обработке произошла ошибка {e}'
             }
-        
+    async def run_action_on_saved_code(self, user_id: int, action_key: str):
+        context = await self.context_manager.get_context(user_id)
+        if not context or not context.code:
+            return {
+                'ok': False,
+                'kind': 'missing_context',
+                'message': 'Нет кода для анализа'
+            }
+        mode_key = prompts.get_mode_by_action_key(action_key)
+        if not mode_key:
+            return {
+                'ok': False,
+                'kind': 'unknown_action',
+                'message': 'Неизвестное действие'
+            }
+        mode_data = prompts.get_mode_by_key_or_title(mode_key) or {}
+        action_data = mode_data.get('actions', {}).get(action_key, {})
+        button_text = action_data.get('button_text', action_key)
+        mode_title = prompts.get_mode_title_by_key(mode_key)
+
+        try:
+            result = await self.code_processor.process(
+                    code=context.code,
+                    mode=mode_key,
+                    user_id=user_id,
+                    action_key=action_key,
+                    is_from_file=context.is_from_file
+                )
+        except Exception as e:
+            return {
+                'ok': False,
+                'kind': 'process_error',
+                'message': f'Ошибка: {e}'
+            }
+        if result['success']:
+                return {
+                    'ok': True,
+                    'kind': 'action_ok',
+                    'message': result['message'],
+                    'language': context.language,
+                    'mode_key': mode_key,
+                    'mode_title': mode_title,
+                    'button_text': button_text
+                }
+        else:
+            return {
+                'ok': False,
+                'kind': 'action_error',
+                'message': result['message']
+            }
+
+

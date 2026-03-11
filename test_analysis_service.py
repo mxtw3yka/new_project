@@ -2,23 +2,51 @@ import pytest
 from services.analysis_service import AnalysisService
 
 class FakeCodeProcessor:
-    def __init__(self, look_like=True, summary_result=None, summary_exception=None):
+    def __init__(
+        self,
+        look_like=True,
+        summary_result=None,
+        summary_exception=None,
+        process_result=None,
+        process_exception=None,
+    ):
         self.look_like = look_like
-        self.summary_result = summary_result or {'success': True, 'message': 'summary'}
+        self.summary_result = summary_result or {
+            "success": True,
+            "message": "Краткое summary"
+        }
         self.summary_exception = summary_exception
+        self.process_result = process_result or {
+            "success": True,
+            "message": "Результат действия"
+        }
+        self.process_exception = process_exception
 
-    def looks_like_code(self, code: str) -> bool:
+    def looks_like_code(self, text: str) -> bool:
         return self.look_like
-    
+
     async def quick_summary(self, code: str, language: str):
         if self.summary_exception:
             raise self.summary_exception
         return self.summary_result
+
+    async def process(
+        self,
+        code: str,
+        mode: str,
+        user_id: int,
+        action_key: str,
+        is_from_file: bool,
+    ):
+        if self.process_exception:
+            raise self.process_exception
+        return self.process_result
     
 class FakeContextManager:
-    def __init__(self, language='Python'):
+    def __init__(self, language='Python', context=None):
         self.language = language
         self.saved = None
+        self.context = context
 
     def _detect_language(self, text: str) -> str:
         return self.language
@@ -32,6 +60,19 @@ class FakeContextManager:
             "metadata": metadata,
             "is_from_file": is_from_file
         }
+    async def get_context(self, user_id):
+        return self.context
+class FakeContext:
+    def __init__(
+        self,
+        code="def foo():\n    return 1\n",
+        language="python",
+        is_from_file=False,
+    ):
+        self.code = code
+        self.language = language
+        self.is_from_file = is_from_file
+
 @pytest.mark.asyncio
 async def test_submit_text_code_success():
     code_processor = FakeCodeProcessor(look_like=True, summary_result={'success': True, 'message': 'Краткое summary'})
@@ -84,3 +125,65 @@ async def test_submit_text_summary_error():
     result = await service.submit_text_code('print("hello, world!")', 123)
     assert result['ok'] is False
     assert result['kind'] == 'summary_error'
+
+@pytest.mark.asyncio
+async def test_run_action_on_saved_code_missing_context():
+    service = AnalysisService(
+        FakeCodeProcessor(),
+        FakeContextManager(context=None),
+    )
+    result = await service.run_action_on_saved_code(123, "find_bugs")
+    assert result["ok"] is False
+    assert result["kind"] == "missing_context"
+
+@pytest.mark.asyncio
+async def test_run_action_on_saved_code_action_error():
+    context = FakeContext()
+    service = AnalysisService(
+        FakeCodeProcessor(
+            process_result={"success": False, "message": "Ошибка обработки"}
+        ),
+        FakeContextManager(context=context),
+    )
+
+    result = await service.run_action_on_saved_code(123, "find_bugs")
+    assert result["ok"] is False
+    assert result["kind"] == "action_error"
+    assert result["message"] == "Ошибка обработки"
+
+
+@pytest.mark.asyncio
+async def test_run_action_on_saved_code_process_error():
+    context = FakeContext()
+    service = AnalysisService(
+        FakeCodeProcessor(
+            process_exception=RuntimeError("process crashed")
+        ),
+        FakeContextManager(context=context),
+    )
+
+    result = await service.run_action_on_saved_code(123, "find_bugs")
+
+    assert result["ok"] is False
+    assert result["kind"] == "process_error"
+
+
+@pytest.mark.asyncio
+async def test_run_action_on_saved_code_success():
+    context = FakeContext(language="python", is_from_file=False)
+    service = AnalysisService(
+        FakeCodeProcessor(
+            process_result={"success": True, "message": "Найдены возможные ошибки"}
+        ),
+        FakeContextManager(context=context),
+    )
+
+    result = await service.run_action_on_saved_code(123, "find_bugs")
+
+    assert result["ok"] is True
+    assert result["kind"] == "action_ok"
+    assert result["message"] == "Найдены возможные ошибки"
+    assert result["language"] == "python"
+    assert "mode_key" in result
+    assert "mode_title" in result
+    assert "button_text" in result
