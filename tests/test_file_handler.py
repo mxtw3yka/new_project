@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock, Mock
-from handlers.file_handler import _extract_from_zip, process_single_file, MAX_FILE_SIZE
+from file_handler.file_handler import _extract_from_zip, process_single_file, MAX_FILE_SIZE
 from io import BytesIO
 from typing import List, Tuple
 from zipfile import ZipFile, ZIP_DEFLATED, BadZipFile
@@ -129,7 +129,7 @@ async def test_zip_bomb_prevention():
 
 @pytest.mark.asyncio
 async def test_send_parts_success():
-    from handlers.file_handler import _send_parts
+    from file_handler.file_handler import _send_parts
     message = AsyncMock()
     test_parts = ["print('hello')", "print('world')"]
     await _send_parts(message, test_parts)
@@ -139,7 +139,7 @@ async def test_send_parts_success():
     assert "print('hello')" in args_first[0]
 @pytest.mark.asyncio
 async def test_send_parts_with_markdown_error():
-    from handlers.file_handler import _send_parts
+    from file_handler.file_handler import _send_parts
     from aiogram.exceptions import TelegramBadRequest
     message = AsyncMock()
     message.answer.side_effect = [
@@ -173,7 +173,7 @@ async def test_handle_bad_zip_file(state_mock):
 
 @pytest.mark.asyncio
 async def test_send_parts_empty():
-    from handlers.file_handler import _send_parts
+    from file_handler.file_handler import _send_parts
     message = AsyncMock()
     result = await _send_parts(message, [])
     assert message.answer.call_count == 0
@@ -273,7 +273,7 @@ async def test_handle_document_download_error():
 
 @pytest.mark.asyncio
 async def test_extract_from_zip_preserves_paths():
-    from handlers.file_handler import _extract_from_zip
+    from file_handler.file_handler import _extract_from_zip
     zip_buffer = BytesIO()
     with ZipFile(zip_buffer, 'a') as zf:
         zf.writestr('folder_a/main.py', 'code_a')

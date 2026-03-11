@@ -97,3 +97,13 @@ def my_code_with_archive_kb(current_filename: str = None, archive_files: list = 
     keyboard.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")])
 
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
+def _build_code_download_kb(download_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(
+                text="⬇️ Скачать код",
+                callback_data=f"download_code_block:{download_id}"
+            )]
+        ]
+    )

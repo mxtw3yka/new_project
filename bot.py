@@ -24,7 +24,7 @@ from context.context_manager import ContextManager
 from feedback.log_feedback import FeedbackLogger
 import prompts
 from utils.splitter import MessageSplitter
-from handlers.file_handler import (
+from file_handler.file_handler import (
     process_single_file,
     process_archive,
     _extract_from_rar,
@@ -39,16 +39,209 @@ from handlers.file_handler import (
 from io import BytesIO
 from aiogram.types import BufferedInputFile
 from services.exeptions import AppError, CodeValidationError
+from services.analysis_service import AnalysisService
 from zipfile import BadZipFile
 import redis.asyncio as aioredis
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.chat_action import ChatActionSender
-
+from utils.download import (
+    build_full_response_download_kb,
+    store_full_response_download,
+    handle_full_response_download_callback,
+)
+import re
+import uuid
 class UserState(StatesGroup):
     waiting_for_code = State()
     waiting_for_action = State()
     waiting_for_feedback = State()
     waiting_for_file = State()
+def merge_inline_keyboards(*keyboards: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup | None:
+    rows = []
+    for kb in keyboards:
+        if not kb or not kb.inline_keyboard:
+            continue
+        rows.extend(kb.inline_keyboard)
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+def remove_feedback_buttons(
+    markup: InlineKeyboardMarkup | None,
+) -> InlineKeyboardMarkup | None:
+    if not markup or not markup.inline_keyboard:
+        return None
+
+    filtered_rows = []
+
+    for row in markup.inline_keyboard:
+        filtered_row = [
+            button for button in row
+            if not (button.callback_data and button.callback_data.startswith("feedback_"))
+        ]
+        if filtered_row:
+            filtered_rows.append(filtered_row)
+
+    return InlineKeyboardMarkup(inline_keyboard=filtered_rows) if filtered_rows else None
+
+
+def should_offer_full_response_download(mode_key: str, action_key: str, button_text: str) -> bool:
+    downloadable_action_keys = {
+        "add_comments",
+        "detailed_comments",
+        "documentation",
+        "refactor",
+        "fix_bugs",
+        "rewrite",
+        "generate_tests",
+    }
+
+    downloadable_mode_keys = {
+        "commenting",
+        "refactor",
+        "code_generation",
+    }
+
+    if action_key in downloadable_action_keys:
+        return True
+
+    if mode_key in downloadable_mode_keys:
+        return True
+
+    return False
+
+
+def escape_markdown_text(text: str) -> str:
+    if not text:
+        return ""
+    return re.sub(r"([_*\[\]()`>#+\-=|{}.!])", r"\\\1", text)
+
+
+def build_response_preview(text: str, max_len: int = 700, max_code_lines: int = 20) -> str:
+    if not text:
+        return "Превью недоступно."
+
+    text = text.strip()
+    code_block_re = re.compile(r"```(\w*)\n([\s\S]*?)\n```")
+    match = code_block_re.search(text)
+
+    if match:
+        language = (match.group(1) or "").strip() or "text"
+        code = match.group(2).strip()
+    else:
+        language = "text"
+        code = text
+
+    code_lines = code.splitlines()
+    preview_lines = code_lines[:max_code_lines]
+    preview_code = "\n".join(preview_lines)
+
+    if len(code_lines) > max_code_lines:
+        preview_code += "\n..."
+
+    if len(preview_code) > max_len:
+        preview_code = preview_code[:max_len].rstrip()
+        last_break = max(preview_code.rfind("\n"), preview_code.rfind(" "))
+        if last_break > max_len // 2:
+            preview_code = preview_code[:last_break].rstrip()
+        preview_code += "\n..."
+
+    # Чтобы не сломать fenced block, если в коде вдруг встретятся ```
+    preview_code = preview_code.replace("```", "``\u200b`")
+
+    return f"```{language}\n{preview_code}\n```"
+
+
+def get_extension_by_language(language: str | None) -> str:
+    if not language:
+        return "txt"
+
+    mapping = {
+        "python": "py",
+        "py": "py",
+        "javascript": "js",
+        "js": "js",
+        "typescript": "ts",
+        "ts": "ts",
+        "java": "java",
+        "c": "c",
+        "cpp": "cpp",
+        "c++": "cpp",
+        "csharp": "cs",
+        "cs": "cs",
+        "go": "go",
+        "golang": "go",
+        "rust": "rs",
+        "php": "php",
+        "ruby": "rb",
+        "kotlin": "kt",
+        "swift": "swift",
+        "scala": "scala",
+        "r": "r",
+        "sql": "sql",
+        "html": "html",
+        "css": "css",
+        "xml": "xml",
+        "json": "json",
+        "yaml": "yml",
+        "yml": "yml",
+        "bash": "sh",
+        "shell": "sh",
+        "sh": "sh",
+    }
+
+    return mapping.get(language.lower(), "txt")
+
+
+def extract_pure_code_from_response(text: str) -> tuple[str | None, str | None]:
+    match = re.fullmatch(r"\s*```(\w*)\n([\s\S]*?)\n```\s*", text.strip())
+    if not match:
+        return None, None
+
+    language = (match.group(1) or "").strip() or None
+    code = match.group(2)
+    return language, code
+
+
+async def deactivate_previous_response_markup(
+    *,
+    state: FSMContext,
+    chat_id: int,
+) -> None:
+    data = await state.get_data()
+    old_preview_message_id = data.get("last_preview_message_id")
+
+    if old_preview_message_id:
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=chat_id,
+                message_id=old_preview_message_id,
+                reply_markup=None,
+            )
+        except Exception:
+            pass
+
+    await state.update_data(
+        active_response_id=None,
+        last_preview_message_id=None,
+    )
+
+
+async def start_callback_status(
+    c: types.CallbackQuery,
+    state: FSMContext,
+    text: str,
+) -> types.Message:
+    data = await state.get_data()
+    last_download_message_id = data.get("last_download_message_id")
+
+    if last_download_message_id and c.message.message_id < last_download_message_id:
+        try:
+            await c.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        return await c.message.answer(text, parse_mode="Markdown")
+
+    return await c.message.edit_text(text, parse_mode="Markdown")
 
 redis_url = f"redis://{config.redis_host}:{config.redis_port}/{config.redis_db}"
 if config.redis_password:
@@ -120,10 +313,16 @@ async def show_help_inline(c: types.CallbackQuery, context_manager: ContextManag
         await c.message.answer(text, parse_mode="Markdown", reply_markup=kb)
     await c.answer()
 
-@dp.callback_query(F.data.startswith("mode:") | F.data.startswith("analysis:"))
+@dp.callback_query(F.data.startswith("mode:"))
 async def process_mode_selection(c: types.CallbackQuery, state: FSMContext):
-    prefix, mode_key = c.data.split(":", 1)
+    _, mode_key = c.data.split(":", 1)
     mode_key = mode_key.strip()
+
+    await deactivate_previous_response_markup(
+        state=state,
+        chat_id=c.from_user.id,
+    )
+
     mode_data = None
     for key, data in prompts.MODES.items():
         if key.strip() == mode_key:
@@ -153,9 +352,19 @@ async def process_mode_selection(c: types.CallbackQuery, state: FSMContext):
         text = f"Выбран режим: {mode_title}\n\nТеперь пришлите код (текстом или файлом)"
         kb = cancel_inline_kb()
 
+    data = await state.get_data()
+    last_download_message_id = data.get("last_download_message_id")
+
     try:
-        await c.message.edit_text(text, parse_mode="Markdown", reply_markup=kb)
-    except:
+        if last_download_message_id and c.message.message_id < last_download_message_id:
+            try:
+                await c.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+            await c.message.answer(text, parse_mode="Markdown", reply_markup=kb)
+        else:
+            await c.message.edit_text(text, parse_mode="Markdown", reply_markup=kb)
+    except Exception:
         await c.message.answer(text, parse_mode="Markdown", reply_markup=kb)
 
     await c.answer()
@@ -179,14 +388,27 @@ async def start_file_upload(c: types.CallbackQuery, state: FSMContext):
 async def back_or_cancel(c: types.CallbackQuery, state: FSMContext, context_manager: ContextManager):
     await c.answer()
     data = await state.get_data()
+
+    await deactivate_previous_response_markup(
+        state=state,
+        chat_id=c.from_user.id,
+    )
+
+    archive_file = data.get('archive_file')
+    archive_name = data.get('archive_name')
+    last_download_message_id = data.get('last_download_message_id')
+
     await state.clear()
     await state.set_state(UserState.waiting_for_code)
 
-    if data.get('archive_file'):
+    if archive_file and archive_name:
         await state.update_data(
-            archive_file=data['archive_file'],
-            archive_name=data['archive_name']
+            archive_file=archive_file,
+            archive_name=archive_name,
+            last_download_message_id=last_download_message_id,
         )
+    elif last_download_message_id:
+        await state.update_data(last_download_message_id=last_download_message_id)
 
     user = c.from_user
     username = f"{user.first_name} {user.last_name}" if user.last_name else (f"@{user.username}" if user.username else user.first_name or "Коллега")
@@ -195,30 +417,66 @@ async def back_or_cancel(c: types.CallbackQuery, state: FSMContext, context_mana
     has_context = context is not None and context.code is not None
 
     try:
-        await c.message.edit_text(text, reply_markup=main_menu(has_context=has_context), parse_mode="Markdown")
+        if last_download_message_id and c.message.message_id < last_download_message_id:
+            try:
+                await c.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+            await c.message.answer(
+                text,
+                reply_markup=main_menu(has_context=has_context),
+                parse_mode="Markdown"
+            )
+        else:
+            await c.message.edit_text(
+                text,
+                reply_markup=main_menu(has_context=has_context),
+                parse_mode="Markdown"
+            )
     except TelegramBadRequest as e:
         if "message is not modified" not in str(e).lower():
             raise
 
 @dp.callback_query(F.data == 'clear_code')
 async def clear_code_cb(c: types.CallbackQuery, context_manager: ContextManager, state: FSMContext):
-    await context_manager.clear_context(c.from_user.id)
     data = await state.get_data()
     analysis_msg_id = data.get('analysis_msg_id')
+    last_download_message_id = data.get('last_download_message_id')
+
+    await context_manager.clear_context(c.from_user.id)
+    await deactivate_previous_response_markup(
+        state=state,
+        chat_id=c.from_user.id,
+    )
+
     if analysis_msg_id:
         try:
             await bot.delete_message(c.from_user.id, analysis_msg_id)
-        except:
+        except Exception:
             pass
 
     await state.clear()
     await state.set_state(UserState.waiting_for_code)
+    if last_download_message_id:
+        await state.update_data(last_download_message_id=last_download_message_id)
+
     await c.answer('✅ Контекст очищен!', show_alert=False)
 
     user = c.from_user
     username = f"{user.first_name} {user.last_name}" if user.last_name else (f"@{user.username}" if user.username else user.first_name or "Коллега")
     text = prompts.TEXTS['start'].format(username=username)
-    await c.message.edit_text(text, reply_markup=main_menu(has_context=False), parse_mode="Markdown")
+
+    try:
+        if last_download_message_id and c.message.message_id < last_download_message_id:
+            try:
+                await c.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+            await c.message.answer(text, reply_markup=main_menu(has_context=False), parse_mode="Markdown")
+        else:
+            await c.message.edit_text(text, reply_markup=main_menu(has_context=False), parse_mode="Markdown")
+    except Exception:
+        await c.message.answer(text, reply_markup=main_menu(has_context=False), parse_mode="Markdown")
 
 @dp.callback_query(F.data == "my_code")
 async def show_my_code(c: types.CallbackQuery, context_manager: ContextManager, state: FSMContext):
@@ -550,60 +808,48 @@ async def handle_code_and_summary(
     message: types.Message,
     state: FSMContext,
     code_processor: CodeProcessor,
-    context_manager: ContextManager,
-    message_splitter: MessageSplitter,
+    context_manager: ContextManager
 ):
-    user_text = message.text.strip() if message.text else None
-    if not user_text or user_text.startswith('/') or len(user_text) < 20:
-        return
-
-    if not code_processor.looks_like_code(user_text):
-        await message.answer(
-            "🤔 Это не похоже на программный код.\n\n"
-            "Я понимаю код, который содержит:\n"
-            "• def / function / class / public void\n"
-            "• переменные, циклы, условия\n"
-            "• операторы = += -> : // и т.п.\n\n",
-            reply_markup=main_menu()
-        )
-        return
-
-    data = await state.get_data()
-    mode = data.get('selected_mode', 'code_review')
-    language = context_manager._detect_language(user_text)
-
-    await context_manager.save_context(
-        message.from_user.id,
-        user_text,
-        mode=mode,
-        language=language
-    )
-
+    analysis_service = AnalysisService(code_processor, context_manager)
+    user_text = message.text
+    user_id = message.from_user.id
     waiting_msg = await message.answer("⏳ Анализирую код...")
-    async with ChatActionSender.typing(bot=bot, chat_id=message.chat.id):
-        summary_result = await code_processor.quick_summary(
-            code=user_text,
-            language=language
-        )
-
-    if not summary_result['success']:
-        await waiting_msg.edit_text(f"❌ {summary_result['message']}")
+    if not user_text:
+        await waiting_msg.edit_text('Отправьте текст, а не стикер/видео/фото')
         return
+    async with ChatActionSender.typing(bot=bot, chat_id=message.chat.id):
+        summary_result = await analysis_service.submit_text_code(user_text, user_id)
+    if not summary_result['ok']:
+        if summary_result['kind'] == 'invalid_input':
+            await waiting_msg.edit_text(summary_result['message'])
+            return
+        elif summary_result['kind'] == 'short_input':
+            await waiting_msg.edit_text(summary_result['message'])
+            return
+        elif summary_result['kind'] == 'command_input':
+            await waiting_msg.edit_text(summary_result['message'])
+            return
+        elif summary_result['kind'] == 'summary_error':
+            await waiting_msg.edit_text(summary_result["message"])
+            return
+        elif summary_result["kind"] == 'not_code':
+            await waiting_msg.edit_text(summary_result["message"])
+            return
+        else:
+            await waiting_msg.edit_text('Неизвестная ошибка')
+            return
 
-    summary_text = summary_result['message']
     try:
-        await waiting_msg.edit_text(summary_text, parse_mode="Markdown")
+        await waiting_msg.edit_text(summary_result['summary_text'], parse_mode="Markdown")
     except TelegramBadRequest:
         await waiting_msg.edit_text(
-            escape_markdown_outside_code_blocks(summary_text),
+            escape_markdown_outside_code_blocks(summary_result['summary_text']),
             parse_mode="Markdown"
         )
 
-    mode_title = prompts.get_mode_title_by_key(mode)
     msg = await message.answer(
         "📊 Выберите направление анализа: ",
-        reply_markup=quick_actions_keyboard(mode_title),
-        parse_mode="Markdown"
+        reply_markup=quick_analysis_keyboard()
     )
     await state.update_data(analysis_msg_id=msg.message_id)
     await state.set_state(UserState.waiting_for_action)
@@ -612,78 +858,117 @@ async def handle_code_and_summary(
 async def process_analysis_selection(
     c: types.CallbackQuery,
     state: FSMContext,
-    code_processor: CodeProcessor,
     context_manager: ContextManager
 ):
-    _, action_key = c.data.split(":", 1)
-    if action_key == "back_main":
+    _, mode_key = c.data.split(":", 1)
+    mode_key = mode_key.strip()
+
+    if mode_key == "back_main":
         await c.answer()
+        data = await state.get_data()
+        last_download_message_id = data.get("last_download_message_id")
+
         await state.clear()
         await state.set_state(UserState.waiting_for_code)
+
+        if last_download_message_id:
+            await state.update_data(last_download_message_id=last_download_message_id)
+
         user = c.from_user
-        username = f"{user.first_name} {user.last_name}" if user.last_name else (f"@{user.username}" if user.username else user.first_name or "Коллега")
-        text = prompts.TEXTS['start'].format(username=username)
+        username = (
+            f"{user.first_name} {user.last_name}"
+            if user.last_name
+            else (f"@{user.username}" if user.username else user.first_name or "Коллега")
+        )
+
+        text = prompts.TEXTS["start"].format(username=username)
         context = await context_manager.get_context(c.from_user.id)
         has_context = context is not None and context.code is not None
+
         try:
-            await c.message.edit_text(text, reply_markup=main_menu(has_context=has_context), parse_mode="Markdown")
+            if last_download_message_id and c.message.message_id < last_download_message_id:
+                try:
+                    await c.message.edit_reply_markup(reply_markup=None)
+                except Exception:
+                    pass
+                await c.message.answer(
+                    text,
+                    reply_markup=main_menu(has_context=has_context),
+                    parse_mode="Markdown"
+                )
+            else:
+                await c.message.edit_text(
+                    text,
+                    reply_markup=main_menu(has_context=has_context),
+                    parse_mode="Markdown"
+                )
         except TelegramBadRequest:
-            await c.message.answer(text, reply_markup=main_menu(has_context=has_context), parse_mode="Markdown")
+            await c.message.answer(
+                text,
+                reply_markup=main_menu(has_context=has_context),
+                parse_mode="Markdown"
+            )
         return
 
-    data = await state.get_data()
-    selected_mode = data.get('selected_mode', 'code_review')
+    if mode_key not in prompts.MODES:
+        await c.answer("Направление не найдено", show_alert=True)
+        return
 
-    if action_key in prompts.MODES:
-        mode_key = action_key
-    else:
-        mode_key = prompts.get_mode_by_action_key(action_key)
-
-    await state.update_data(selected_mode=mode_key)
+    await deactivate_previous_response_markup(
+        state=state,
+        chat_id=c.from_user.id,
+    )
 
     context = await context_manager.get_context(c.from_user.id)
     if not context or not context.code:
-        await c.answer('❌ Нет сохранённого кода. Сначала отправьте код.', show_alert=True)
+        await c.answer("❌ Нет сохранённого кода. Сначала отправьте код.", show_alert=True)
         return
 
-    await c.answer()
-    status = await c.message.edit_text("⏳ Выполняю анализ...")
+    await state.update_data(selected_mode=mode_key)
+
+    await context_manager.save_context(
+        c.from_user.id,
+        context.code,
+        mode_key,
+        language=context.language,
+        is_from_file=context.is_from_file
+    )
 
     mode_title = prompts.get_mode_title_by_key(mode_key)
+    text = (
+        f"Выбрано направление: {mode_title}\n\n"
+        "Теперь выберите быстрое действие."
+    )
+    kb = quick_actions_keyboard(mode_title)
 
-    async with ChatActionSender.typing(bot=bot, chat_id=c.message.chat.id):
-        result = await code_processor.process(
-            code=context.code,
-            mode=mode_key,
-            user_id=c.from_user.id,
-            action_key=action_key,
-            is_from_file=context.is_from_file
-        )
+    data = await state.get_data()
+    last_download_message_id = data.get("last_download_message_id")
 
-    if result['success']:
-        full_text = f"*Направление:* {mode_title}\n\n{result['message']}"
-        parts = message_splitter.split_message(full_text)
-        for i, part in enumerate(parts):
-            text_part = f"*[Часть {i+1}/{len(parts)}]*\n\n{part}" if len(parts) > 1 else part
-            if i == 0:
-                try:
-                    await status.edit_text(text_part, parse_mode="Markdown")
-                except TelegramBadRequest:
-                    await status.edit_text(
-                        escape_markdown_outside_code_blocks(text_part),
-                        parse_mode="Markdown"
-                    )
-            else:
-                await c.message.answer(text_part, parse_mode="Markdown")
-
-        actions_kb = quick_actions_keyboard(mode_title)
+    try:
+        if last_download_message_id and c.message.message_id < last_download_message_id:
+            try:
+                await c.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+            await c.message.answer(
+                text,
+                parse_mode="Markdown",
+                reply_markup=kb
+            )
+        else:
+            await c.message.edit_text(
+                text,
+                parse_mode="Markdown",
+                reply_markup=kb
+            )
+    except Exception:
         await c.message.answer(
-            "Что ещё разобрать в этом направлении?  ",
-            reply_markup=actions_kb,
-            parse_mode="Markdown"
+            text,
+            parse_mode="Markdown",
+            reply_markup=kb
         )
-    else:
-        await status.edit_text(f'Ошибка: {result["message"]}', reply_markup=main_menu(has_context=True))
+
+    await c.answer()
 
 @dp.callback_query(F.data.startswith("action:"))
 async def process_quick_action(
@@ -698,8 +983,13 @@ async def process_quick_action(
         await c.answer('Нет кода для анализа', show_alert=True)
         return
 
+    await deactivate_previous_response_markup(
+        state=state,
+        chat_id=c.from_user.id,
+    )
+
     await c.answer()
-    status = await c.message.edit_text("⏳ Выполняю...")
+    status = await start_callback_status(c, state, "⏳ Выполняю...")
     mode_key = prompts.get_mode_by_action_key(action_key)
 
     async with ChatActionSender.typing(bot=bot, chat_id=c.message.chat.id):
@@ -711,49 +1001,75 @@ async def process_quick_action(
             is_from_file=context.is_from_file
         )
 
-    if result['success']:
-        mode_data = prompts.get_mode_by_key_or_title(mode_key)
-        action_data = mode_data.get('actions', {}).get(action_key, {})
-        button_text = action_data.get('button_text', action_key)
-        mode_title = prompts.get_mode_title_by_key(mode_key)
-        safe_mode = mode_title.replace('*', '').replace('_', '')
-        safe_action = button_text.replace('*', '').replace('_', '')
-        header = f"*Режим*: {safe_mode}\n*Действие*: {safe_action}\n\n"
-        full_text = header + result['message']
-        parts = message_splitter.split_message(full_text)
-        last_msg = None
+    if not result['success']:
+        await status.edit_text(f'Ошибка: {result["message"]}')
+        return
 
-        for i, part in enumerate(parts):
-            text_part = f"[Часть {i+1}/{len(parts)}]\n\n{part}" if len(parts) > 1 else part
-            try:
-                if i == 0:
-                    try:
-                        sent = await status.edit_text(text_part, parse_mode="Markdown")
-                    except TelegramBadRequest:
-                        sent = await status.edit_text(
-                            escape_markdown_outside_code_blocks(text_part),
-                            parse_mode="Markdown"
-                        )
-                else:
-                    try:
-                        sent = await c.message.answer(text_part, parse_mode="Markdown")
-                    except:
-                        sent = await c.message.answer(
-                            escape_markdown_outside_code_blocks(text_part),
-                            parse_mode="Markdown"
-                        )
-                last_msg = sent
-            except Exception:
-                last_msg = await c.message.answer(
-                    escape_markdown_outside_code_blocks(text_part),
-                    parse_mode="Markdown"
-                )
+    mode_data = prompts.get_mode_by_key_or_title(mode_key) or {}
+    action_data = mode_data.get('actions', {}).get(action_key, {})
+    button_text = action_data.get('button_text', action_key)
+    mode_title = prompts.get_mode_title_by_key(mode_key)
 
-        if last_msg:
-            try:
-                await last_msg.edit_reply_markup(reply_markup=feedback_kb(last_msg.message_id))
-            except:
-                pass
+    safe_mode = mode_title.replace('*', '').replace('_', '')
+    safe_action = button_text.replace('*', '').replace('_', '')
+
+    if should_offer_full_response_download(mode_key, action_key, button_text):
+        pure_language, pure_code = extract_pure_code_from_response(result['message'])
+
+        if pure_code is not None:
+            ext = get_extension_by_language(pure_language or context.language)
+            filename = f"{action_key}_response.{ext}"
+            file_content = pure_code
+        else:
+            filename = f"{action_key}_response.md"
+            file_content = result['message']
+
+        request_id = uuid.uuid4().hex[:8]
+        download_id = await store_full_response_download(
+            state=state,
+            request_id=request_id,
+            filename=filename,
+            content=file_content,
+            mode_title=safe_mode,
+            action_title=safe_action,
+        )
+
+        preview = build_response_preview(result["message"])
+
+        safe_mode_md = escape_markdown_text(safe_mode)
+        safe_action_md = escape_markdown_text(safe_action)
+
+        preview_text = (
+            f"✅ *Ответ готов*\n\n"
+            f"*Режим:* {safe_mode_md}\n"
+            f"*Действие:* {safe_action_md}\n\n"
+            f"*Короткое превью:*\n"
+            f"{preview}\n\n"
+            f"Полную версию удобнее скачать файлом."
+        )
+
+        final_markup = merge_inline_keyboards(
+            build_full_response_download_kb(download_id),
+            feedback_kb(status.message_id),
+        )
+
+        try:
+            await status.edit_text(
+                preview_text,
+                parse_mode="Markdown",
+                reply_markup=final_markup,
+            )
+        except TelegramBadRequest:
+            await status.edit_text(
+                escape_markdown_outside_code_blocks(preview_text),
+                parse_mode="Markdown",
+                reply_markup=final_markup,
+            )
+
+        await state.update_data(
+            last_preview_message_id=status.message_id,
+            active_response_id=download_id,
+        )
 
         actions_kb = quick_actions_keyboard(prompts.get_mode_title_by_key(mode_key))
         await c.message.answer(
@@ -761,8 +1077,65 @@ async def process_quick_action(
             reply_markup=actions_kb,
             parse_mode="Markdown"
         )
-    else:
-        await status.edit_text(f'Ошибка: {result["message"]}')
+        return
+
+    header = f"*Режим*: {safe_mode}\n*Действие*: {safe_action}\n\n"
+    full_text = header + result['message']
+    parts = message_splitter.split_message(full_text)
+    last_msg = None
+
+    for i, part in enumerate(parts):
+        text_part = f"[Часть {i+1}/{len(parts)}]\n\n{part}" if len(parts) > 1 else part
+        try:
+            if i == 0:
+                try:
+                    sent = await status.edit_text(
+                        text_part,
+                        parse_mode="Markdown",
+                    )
+                except TelegramBadRequest:
+                    sent = await status.edit_text(
+                        escape_markdown_outside_code_blocks(text_part),
+                        parse_mode="Markdown",
+                    )
+            else:
+                try:
+                    sent = await c.message.answer(
+                        text_part,
+                        parse_mode="Markdown",
+                    )
+                except TelegramBadRequest:
+                    sent = await c.message.answer(
+                        escape_markdown_outside_code_blocks(text_part),
+                        parse_mode="Markdown",
+                    )
+
+            last_msg = sent
+        except Exception:
+            last_msg = await c.message.answer(
+                escape_markdown_outside_code_blocks(text_part),
+                parse_mode="Markdown",
+            )
+
+    if last_msg:
+        try:
+            await last_msg.edit_reply_markup(
+                reply_markup=feedback_kb(last_msg.message_id)
+            )
+        except Exception:
+            pass
+
+    actions_kb = quick_actions_keyboard(prompts.get_mode_title_by_key(mode_key))
+    await c.message.answer(
+        "Что дальше? ",
+        reply_markup=actions_kb,
+        parse_mode="Markdown"
+    )
+
+@dp.callback_query(F.data.startswith("download_full_response:"))
+async def download_full_response_handler(c: types.CallbackQuery, state: FSMContext):
+    await handle_full_response_download_callback(c, state)
+
 
 @dp.callback_query(F.data.startswith('feedback_'))
 async def handle_feedback(
@@ -781,16 +1154,18 @@ async def handle_feedback(
     data = await state.get_data()
     quick_action_msg_id = data.get('quick_action_msg_id')
 
+    new_markup = remove_feedback_buttons(callback.message.reply_markup)
+
     if rating == 'good':
         await callback.answer('Спасибо за 👍!')
-        await callback.message.edit_reply_markup(reply_markup=None)
+        await callback.message.edit_reply_markup(reply_markup=new_markup)
     else:
         await callback.answer('Спасибо за обратную связь!')
-        await callback.message.edit_reply_markup(reply_markup=None)
+        await callback.message.edit_reply_markup(reply_markup=new_markup)
         if quick_action_msg_id:
             try:
                 await bot.delete_message(callback.from_user.id, quick_action_msg_id)
-            except:
+            except Exception:
                 pass
         await callback.message.answer('Что можно улучшить? Напишите кратко:')
         await state.set_state(UserState.waiting_for_feedback)

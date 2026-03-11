@@ -9,16 +9,16 @@ from logger import main_logger
 class UserContext:
     code: str
     language: str
-    mode: str
     timestamp: datetime
     metadata: Dict
     is_from_file: bool = False
+    mode: Optional[str] = None
 
 class ContextManager:
     def __init__(self,redis_client: aioredis.Redis):
         self.redis = redis_client
         self.expiry_time = timedelta(minutes=30)
-    async def save_context(self, user_id: int, code: str, mode: str, language: Optional[str] = None, is_from_file: bool = False, metadata: Optional[Dict] = None):
+    async def save_context(self, user_id: int, code: str, mode: Optional[str] = None, language: Optional[str] = None, is_from_file: bool = False, metadata: Optional[Dict] = None):
         key = f'context:{user_id}'
         context_data = {
             'code': code,
