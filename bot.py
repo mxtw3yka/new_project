@@ -25,7 +25,6 @@ from feedback.log_feedback import FeedbackLogger
 import prompts
 from utils.splitter import MessageSplitter
 from file_handler.file_handler import (
-    process_single_file,
     process_archive,
     _extract_from_rar,
     _extract_from_tar,
@@ -40,6 +39,7 @@ from io import BytesIO
 from aiogram.types import BufferedInputFile
 from services.exeptions import AppError, CodeValidationError
 from services.analysis_service import AnalysisService
+from services.file_ingestion_service import FileIngestionService 
 from zipfile import BadZipFile
 import redis.asyncio as aioredis
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -535,71 +535,48 @@ async def handle_document(
     context_manager: ContextManager,
     message_splitter: MessageSplitter,
     feedback_logger: FeedbackLogger
-):
+):  
+    file_ingestion = FileIngestionService(context_manager, code_processor)
     document = message.document
     if not document:
         return
-
+    user_id = message.from_user.id
     file_name = document.file_name or 'unnamed'
-    ext = os.path.splitext(file_name)[1].lower()
-
+    ext1 = os.path.splitext(file_name)[1].lower()
     if document.file_size > MAX_FILE_SIZE:
         await message.answer('❌ Файл слишком большой (>10 MB)')
         await state.set_state(UserState.waiting_for_code)
         return
 
     status = await message.answer(f'⏳ Загружаю файл: {file_name}')
-    code = None
     files = []
 
     try:
         file_info = await bot.get_file(document.file_id)
         content = await bot.download_file(file_info.file_path)
         file_bytes = content.read()
-
-        if ext in CODE_EXTENSIONS:
-            try:
-                code = file_bytes.decode('utf-8')
-            except UnicodeDecodeError:
-                await status.edit_text('❌ Не удалось прочитать файл. Используйте кодировку UTF-8.')
-                await state.set_state(UserState.waiting_for_code)
-                return
-
-        elif ext == '.zip':
+        if ext1 == '.zip':
             files = await _extract_from_zip(BytesIO(file_bytes))
             if not files:
                 await status.edit_text("❌ В архиве не найдено подходящих файлов.")
                 await state.set_state(UserState.waiting_for_code)
                 return
-            file_name, code = files[0]
 
-        elif ext in ('.tar', '.gz', '.tar.gz'):
+        elif ext1 in ('.tar', '.gz', '.tar.gz'):
             files = await _extract_from_tar(BytesIO(file_bytes), file_name)
             if not files:
                 await status.edit_text("❌ В архиве не найдено подходящих файлов.")
                 await state.set_state(UserState.waiting_for_code)
                 return
-            file_name, code = files[0]
 
-        elif ext == '.rar':
+        elif ext1 == '.rar':
             files = await _extract_from_rar(BytesIO(file_bytes))
             if not files:
                 await status.edit_text("❌ В архиве не найдено подходящих файлов.")
                 await state.set_state(UserState.waiting_for_code)
                 return
-            file_name, code = files[0]
-
-        else:
-            await status.edit_text('❌ Неподдерживаемый формат файла')
-            await state.set_state(UserState.waiting_for_code)
-            return
 
         if files:
-            if not files:
-                await status.edit_text('❌ В архиве не найдено подходящих файлов.')
-                await state.set_state(UserState.waiting_for_code)
-                return
-
             await process_archive(
                 bot=bot,
                 message=message,
@@ -615,42 +592,22 @@ async def handle_document(
             await status.delete()
             return
 
-        if not code or len(code) < 20:
-            await status.edit_text('❌ Файл пустой или слишком маленький')
-            await state.set_state(UserState.waiting_for_code)
-            return
-
-        if not code_processor.looks_like_code(code):
-            await status.edit_text("🤔 Содержимое файла не похоже на программный код.")
-            await state.set_state(UserState.waiting_for_code)
-            return
-
-        language = context_manager._detect_language(code)
-        await context_manager.save_context(
-            message.from_user.id,
-            code,
-            mode="code_review",
-            language=language,
-            is_from_file=True
-        )
-
         await status.edit_text("⏳ Анализирую код...")
         async with ChatActionSender.typing(bot=bot, chat_id=message.chat.id):
-            summary_result = await code_processor.quick_summary(
-                code=code,
-                language=language
+            summary_result = await file_ingestion.process_single_file(
+                user_id=user_id,
+                file_name=file_name,
+                file_bytes=file_bytes
             )
-            if not summary_result['success']:
-                await status.edit_text(f"❌ {summary_result['message']}")
-                await state.set_state(UserState.waiting_for_code)
+            if not summary_result['ok']:
+                await status.edit_text(summary_result['message'])
+                await state.set_state(UserState.waiting_for_file)
                 return
-
-            summary_text = summary_result['message']
             try:
-                await status.edit_text(summary_text, parse_mode="Markdown")
+                await status.edit_text(summary_result['summary_text'], parse_mode="Markdown")
             except TelegramBadRequest:
                 await status.edit_text(
-                    escape_markdown_outside_code_blocks(summary_text),
+                    escape_markdown_outside_code_blocks(summary_result['summary_text']),
                     parse_mode="Markdown"
                 )
 
@@ -666,7 +623,7 @@ async def handle_document(
     except BadZipFile:
         await status.edit_text('❌ Файл поврежден или не является ZIP-архивом.')
         await state.set_state(UserState.waiting_for_code)
-    except Exception as e:
+    except Exception:
         main_logger.error(f"Ошибка загрузки/обработки файла {file_name}", exc_info=True)
         await status.edit_text('⚠️ Не удалось обработать файл')
         await state.set_state(UserState.waiting_for_code)
@@ -1005,7 +962,7 @@ async def process_quick_action(
         else:
             await status.edit_text('Неизвестная ошибка')
             return
-    
+
     safe_mode = result['mode_title'].replace('*', '').replace('_', '')
     safe_action = result['button_text'].replace('*', '').replace('_', '')
 

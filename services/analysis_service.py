@@ -1,5 +1,3 @@
-from services.code_processor import CodeProcessor
-from context.context_manager import ContextManager
 import prompts
 class AnalysisService:
     def __init__(self, code_processor, context_manager):
@@ -97,6 +95,13 @@ class AnalysisService:
                 'message': f'Ошибка: {e}'
             }
         if result['success']:
+                await self.context_manager.save_context(
+                    user_id=user_id,
+                    code=context.code,
+                    mode=mode_key,
+                    language=context.language,
+                    is_from_file=context.is_from_file
+                )
                 return {
                     'ok': True,
                     'kind': 'action_ok',

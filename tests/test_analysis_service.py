@@ -187,3 +187,28 @@ async def test_run_action_on_saved_code_success():
     assert "mode_key" in result
     assert "mode_title" in result
     assert "button_text" in result
+
+@pytest.mark.asyncio
+async def test_run_action_on_saved_code_updates_context_mode_on_success():
+    context = FakeContext(
+        code="def foo():\n    return 1\n",
+        language="python",
+        is_from_file=False,
+    )
+    code_processor = FakeCodeProcessor(
+        process_result={
+            "success": True,
+            "message": "Найдены возможные ошибки"
+        }
+    )
+    context_manager = FakeContextManager(context=context)
+    service = AnalysisService(code_processor, context_manager)
+    result = await service.run_action_on_saved_code(123, "find_bugs")
+    assert result["ok"] is True
+    assert result["kind"] == "action_ok"
+    assert context_manager.saved is not None
+    assert context_manager.saved["user_id"] == 123
+    assert context_manager.saved["code"] == context.code
+    assert context_manager.saved["language"] == context.language
+    assert context_manager.saved["is_from_file"] is False
+    assert context_manager.saved["mode"] == result["mode_key"]

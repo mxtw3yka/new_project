@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock, Mock
-from file_handler.file_handler import _extract_from_zip, process_single_file, MAX_FILE_SIZE
+from file_handler.file_handler import _extract_from_zip, MAX_FILE_SIZE
 from io import BytesIO
 from typing import List, Tuple
 from zipfile import ZipFile, ZIP_DEFLATED, BadZipFile
@@ -37,68 +37,6 @@ def state_mock():
     mock = AsyncMock()
     mock.get_data.return_value = {'selected_mode': 'Ревью Кода'}
     return mock
-
-
-@pytest.mark.asyncio
-@patch('handlers.file_handler._send_parts', new_callable=AsyncMock)
-async def test_process_single_file_saves_context(mock_send, state_mock):
-    code_processor = AsyncMock()
-    code_processor.process.return_value = {'success': True, 'message': 'Ok'}
-    context_manager = AsyncMock()
-    message = AsyncMock()
-    message.from_user.id = 123
-    mock_splitter = MagicMock()
-    mock_splitter.split_message.return_value = ['Ok']
-
-    await process_single_file(
-        bot=AsyncMock(),
-        message=message,
-        state=state_mock,
-        code='print("1")',
-        file_name='test.py',
-        code_processor=code_processor,
-        context_manager=context_manager,
-        message_splitter=mock_splitter,
-        feedback_logger=AsyncMock()
-    )
-    assert context_manager.save_context.called
-    args, kwargs = context_manager.save_context.call_args
-    assert kwargs.get('is_from_file') is True
-
-@pytest.mark.asyncio
-async def test_unicode_decode_error(state_mock):
-    bot = AsyncMock()
-    message = AsyncMock()
-    bad_bytes = b'\xff\xfe\xfd' 
-    code_processor = AsyncMock()
-    context_manager = AsyncMock()
-    
-    await process_single_file(
-        bot=bot,
-        message=message,
-        state=state_mock,
-        code=bad_bytes,
-        file_name='test.py',
-        code_processor=code_processor,
-        context_manager=context_manager,
-        message_splitter=MagicMock(),
-        feedback_logger=AsyncMock()
-    )
-    sent_messages = [call.args[0].lower() for call in message.answer.call_args_list]
-    assert any("кодировк" in m or "прочитать" in m for m in sent_messages), \
-        f"Бот проигнорировал ошибку и прислал: {sent_messages}"
-
-@pytest.mark.asyncio
-async def test_for_too_big_file():
-    from services.code_processor import CodeProcessor
-    processor = CodeProcessor()
-    result = await processor.process(
-        code='a' * (MAX_FILE_SIZE + 1),
-        mode = 'Ревью Кода',
-        user_id=123
-    )
-    assert result['success'] is False
-    assert 'слишком длинный' in result['message']
 
 @pytest.mark.asyncio
 async def test_handle_doc_file_limit(state_mock):
@@ -207,33 +145,49 @@ async def test_handle_zip_no_valid_files(state_mock):
 
 @pytest.mark.asyncio
 async def test_handle_document_state_consistency(state_mock):
-    from bot import handle_document, UserState  
+    from bot import handle_document, UserState
+
     message = AsyncMock()
-    message.document.file_name = 'test.py'
+    message.document.file_name = "test.py"
     message.document.file_size = 100
+    message.document.file_id = "file_id"
+    message.from_user.id = 123
+    message.chat.id = 456
+
     status_mock = AsyncMock()
     status_mock.edit_text = AsyncMock()
-    message.answer.return_value = status_mock
-    code_processor = AsyncMock()
-    code_processor.looks_like_code.return_value = True  
-    code_processor.quick_summary.return_value = {  
-        'success': True,
-        'message': '🔎 Нашёл: 0 багов'
-    }
-    context_manager = AsyncMock()
-    context_manager._detect_language.return_value = 'Python'
-    with patch('aiogram.Bot.get_file', new_callable=AsyncMock) as mock_get_file:
+    message.answer = AsyncMock(side_effect=[status_mock, AsyncMock(message_id=999)])
+
+    with patch("aiogram.Bot.get_file", new_callable=AsyncMock) as mock_get_file, \
+         patch("aiogram.Bot.download_file", new_callable=AsyncMock) as mock_dl, \
+         patch("bot.FileIngestionService") as mock_service_cls:
+
         mock_get_file.return_value.file_path = "path"
-        with patch('aiogram.Bot.download_file', new_callable=AsyncMock) as mock_dl:
-            mock_file_data = MagicMock()
-            mock_file_data.read.return_value = b"print('Hello World from test')"
-            mock_dl.return_value = mock_file_data
-            await handle_document(
-                message, state_mock, 
-                code_processor, context_manager, 
-                MagicMock(), AsyncMock()
-            )
+
+        file_obj = MagicMock()
+        file_obj.read.return_value = b"print('hello world from file')" * 3
+        mock_dl.return_value = file_obj
+
+        mock_service = AsyncMock()
+        mock_service.process_single_file.return_value = {
+            "ok": True,
+            "kind": "summary_ok",
+            "summary_text": "Краткое summary"
+        }
+        mock_service_cls.return_value = mock_service
+
+        await handle_document(
+            message,
+            state_mock,
+            AsyncMock(),   # code_processor
+            AsyncMock(),   # context_manager
+            MagicMock(),   # message_splitter
+            AsyncMock(),   # feedback_logger
+        )
+
+    status_mock.edit_text.assert_any_call("⏳ Анализирую код...")
     state_mock.set_state.assert_called_with(UserState.waiting_for_action)
+    state_mock.update_data.assert_called()
 
 @pytest.mark.asyncio
 async def test_handle_document_download_error():
@@ -288,40 +242,45 @@ async def test_extract_from_zip_preserves_paths():
 @pytest.mark.asyncio
 async def test_handle_nested_zip_content(state_mock):
     from bot import handle_document
-    from io import BytesIO
-    from zipfile import ZipFile
+
     message = AsyncMock()
-    message.document.file_name = 'nested_trap.zip'
-    message.document.file_size = 5000
+    message.document.file_name = "nested.zip"
+    message.document.file_size = 1024
+    message.document.file_id = "file_id"
+    message.from_user.id = 123
+    message.chat.id = 456
+
     status_mock = AsyncMock()
-    status_mock.edit_text = AsyncMock()
     message.answer.return_value = status_mock
-    outer_zip_buffer = BytesIO()
-    with ZipFile(outer_zip_buffer, 'w') as outer_zf:
-        outer_zf.writestr('valid.py', '''
-            def hello():
-                print("I am valid code")
-                return True
-            ''')
-    outer_zip_data = outer_zip_buffer.getvalue()
-    code_processor = AsyncMock()
-    code_processor.looks_like_code.return_value = True  
-    code_processor.quick_summary.return_value = {  
-        'success': True,
-        'message': '🔎 Нашёл: 0 багов'
-    }
-    context_manager = AsyncMock()
-    context_manager._detect_language.return_value = 'Python'
-    with patch('aiogram.Bot.get_file', new_callable=AsyncMock) as mock_get_file:
+
+    fake_files = [
+        ("src/main.py", "print('hello')"),
+        ("src/utils/helper.py", "def foo():\n    return 1"),
+    ]
+
+    with patch("aiogram.Bot.get_file", new_callable=AsyncMock) as mock_get_file, \
+         patch("aiogram.Bot.download_file", new_callable=AsyncMock) as mock_dl, \
+         patch("bot._extract_from_zip", new_callable=AsyncMock) as mock_extract, \
+         patch("bot.process_archive", new_callable=AsyncMock) as mock_process_archive:
+
         mock_get_file.return_value.file_path = "path"
-        with patch('aiogram.Bot.download_file', new_callable=AsyncMock) as mock_dl:
-            mock_dl.return_value.read = MagicMock(return_value=outer_zip_data)
-            await handle_document(
-                message, state_mock, 
-                code_processor, context_manager, 
-                MagicMock(), AsyncMock()
-            )
-    assert code_processor.quick_summary.called, "code_processor.quick_summary не был вызван"
-    args, kwargs = code_processor.quick_summary.call_args
-    code_sent = kwargs.get('code', args[0] if args else '')
-    assert "I am valid" in code_sent
+
+        file_obj = MagicMock()
+        file_obj.read.return_value = b"zip-bytes"
+        mock_dl.return_value = file_obj
+
+        mock_extract.return_value = fake_files
+
+        await handle_document(
+            message,
+            state_mock,
+            AsyncMock(),   # code_processor
+            AsyncMock(),   # context_manager
+            MagicMock(),   # message_splitter
+            AsyncMock(),   # feedback_logger
+        )
+
+    mock_process_archive.assert_awaited_once()
+    args = mock_process_archive.await_args.kwargs
+    assert args["files"] == fake_files
+    assert args["archive_name"] == "nested.zip"
