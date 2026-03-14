@@ -24,16 +24,11 @@ from context.context_manager import ContextManager
 from feedback.log_feedback import FeedbackLogger
 import prompts
 from utils.splitter import MessageSplitter
-from file_handler.file_handler import (
-    process_archive,
-    _extract_from_rar,
-    _extract_from_tar,
-    _extract_from_zip,
-    _send_parts,
-    _load_and_analyze_file,
+from services.archive_ingestion_service import (
+    ArchiveIngestionService,
+    ARCHIVE_EXTENSION,
     CODE_EXTENSIONS,
-    MAX_FILE_SIZE,
-    switch_file_context_only
+    MAX_FILE_SIZE
 )
 from io import BytesIO
 from aiogram.types import BufferedInputFile
@@ -51,6 +46,7 @@ from utils.download import (
 )
 import re
 import uuid
+from aiogram.client.session.aiohttp import AiohttpSession
 class UserState(StatesGroup):
     waiting_for_code = State()
     waiting_for_action = State()
@@ -248,7 +244,8 @@ if config.redis_password:
     redis_url = f"redis://:{config.redis_password}@{config.redis_host}:{config.redis_port}/{config.redis_db}"
 
 redis_client = aioredis.from_url(redis_url, decode_responses=True)
-bot = Bot(token=config.token)
+session = AiohttpSession(proxy=config.proxy_url)
+bot = Bot(token=config.token, session=session)
 storage = RedisStorage.from_url(redis_url)
 dp = Dispatcher(storage=storage)
 code_processor = CodeProcessor(logger=main_logger, redis_client=redis_client)
@@ -344,7 +341,8 @@ async def process_mode_selection(c: types.CallbackQuery, state: FSMContext):
             context.code,
             mode_key,
             language=context.language,
-            is_from_file=context.is_from_file
+            is_from_file=context.is_from_file,
+            metadata=context.metadata
         )
         text = f"Выбран режим: {mode_title}\n\n📁 У вас уже есть сохранённый код.\nОтправьте новый или используйте существующий."
         kb = quick_actions_keyboard(mode_title)
@@ -536,81 +534,62 @@ async def handle_document(
     message_splitter: MessageSplitter,
     feedback_logger: FeedbackLogger
 ):  
+    archive_ingestion = ArchiveIngestionService(code_processor, context_manager)
     file_ingestion = FileIngestionService(context_manager, code_processor)
     document = message.document
     if not document:
         return
     user_id = message.from_user.id
     file_name = document.file_name or 'unnamed'
-    ext1 = os.path.splitext(file_name)[1].lower()
     if document.file_size > MAX_FILE_SIZE:
         await message.answer('❌ Файл слишком большой (>10 MB)')
         await state.set_state(UserState.waiting_for_code)
         return
-
+    ext = os.path.splitext(file_name)[1].lower()
     status = await message.answer(f'⏳ Загружаю файл: {file_name}')
-    files = []
-
     try:
         file_info = await bot.get_file(document.file_id)
         content = await bot.download_file(file_info.file_path)
         file_bytes = content.read()
-        if ext1 == '.zip':
-            files = await _extract_from_zip(BytesIO(file_bytes))
-            if not files:
-                await status.edit_text("❌ В архиве не найдено подходящих файлов.")
-                await state.set_state(UserState.waiting_for_code)
-                return
-
-        elif ext1 in ('.tar', '.gz', '.tar.gz'):
-            files = await _extract_from_tar(BytesIO(file_bytes), file_name)
-            if not files:
-                await status.edit_text("❌ В архиве не найдено подходящих файлов.")
-                await state.set_state(UserState.waiting_for_code)
-                return
-
-        elif ext1 == '.rar':
-            files = await _extract_from_rar(BytesIO(file_bytes))
-            if not files:
-                await status.edit_text("❌ В архиве не найдено подходящих файлов.")
-                await state.set_state(UserState.waiting_for_code)
-                return
-
-        if files:
-            await process_archive(
-                bot=bot,
-                message=message,
-                state=state,
-                files=files,
-                archive_name=file_name,
-                code_processor=code_processor,
-                context_manager=context_manager,
-                message_splitter=message_splitter,
-                feedback_logger=feedback_logger,
-                user_id=message.from_user.id
-            )
-            await status.delete()
-            return
-
-        await status.edit_text("⏳ Анализирую код...")
-        async with ChatActionSender.typing(bot=bot, chat_id=message.chat.id):
-            summary_result = await file_ingestion.process_single_file(
-                user_id=user_id,
-                file_name=file_name,
-                file_bytes=file_bytes
-            )
-            if not summary_result['ok']:
-                await status.edit_text(summary_result['message'])
-                await state.set_state(UserState.waiting_for_file)
-                return
-            try:
-                await status.edit_text(summary_result['summary_text'], parse_mode="Markdown")
-            except TelegramBadRequest:
-                await status.edit_text(
-                    escape_markdown_outside_code_blocks(summary_result['summary_text']),
-                    parse_mode="Markdown"
+        if ext in CODE_EXTENSIONS:
+            await status.edit_text("⏳ Анализирую код...")
+            async with ChatActionSender.typing(bot=bot, chat_id=message.chat.id):
+                summary_result = await file_ingestion.process_single_file(
+                    user_id=user_id,
+                    file_name=file_name,
+                    file_bytes=file_bytes
                 )
-
+                if not summary_result['ok']:
+                    await status.edit_text(summary_result['message'])
+                    await state.set_state(UserState.waiting_for_file)
+                    return
+                try:
+                    await status.edit_text(summary_result['summary_text'], parse_mode="Markdown")
+                except TelegramBadRequest:
+                    await status.edit_text(
+                        escape_markdown_outside_code_blocks(summary_result['summary_text']),
+                        parse_mode="Markdown"
+                    )
+        elif ext in ARCHIVE_EXTENSION:
+            async with ChatActionSender.typing(bot=bot,chat_id=message.chat.id):
+                result = await archive_ingestion.process_archive(file_name, user_id, file_bytes)
+                if not result["ok"]:
+                    await status.edit_text(result['message'])
+                    await state.set_state(UserState.waiting_for_code)
+                    return
+                await state.update_data(
+                archive_file=result['files'],
+                archive_name=file_name,
+                archive_summaries=result['summaries'],
+                archive_filename=result['active_file_name']
+                )
+                await status.edit_text(
+                    f"Архив обработан!\n\nАктивный файл: {result['active_file_name']}\n\n{result['active_summary']}",
+                    parse_mode='Markdown'
+                )
+        else:
+            await status.edit_text('Неподдерживаемый формат файла')
+            return
         analysis_kb = quick_analysis_keyboard()
         msg = await message.answer(
             "📊 Выберите направление анализа: ",
@@ -628,69 +607,6 @@ async def handle_document(
         await status.edit_text('⚠️ Не удалось обработать файл')
         await state.set_state(UserState.waiting_for_code)
 
-@dp.callback_query(F.data == 'choose_file_from_archive')
-async def choose_file_from_archive(c: types.CallbackQuery, state: FSMContext):
-    await c.answer()
-    try:
-        data = await state.get_data()
-        files = data.get('archive_file')
-        archive_name = data.get('archive_name')
-        if not files:
-            await c.message.answer('❌ Список файлов устарел. Пожалуйста, загрузите архив заново.')
-            return
-
-        keyboard = []
-        for index, (name, content) in enumerate(files):
-            button = InlineKeyboardButton(text=f"📄 {name}", callback_data=f"load_file_idx:{index}")
-            keyboard.append([button])
-
-        reply_markup = InlineKeyboardMarkup(inline_keyboard=keyboard)
-        await c.message.edit_text(
-            f"📦 *Файлы из архива:* `{archive_name}`\n\nВыберите файл для загрузки в контекст:",
-            parse_mode="Markdown",
-            reply_markup=reply_markup
-        )
-    except Exception as e:
-        main_logger.error(f'Критическая ошибка: {e}', exc_info=True)
-        await c.message.answer(f'Ошибка при загрузке: {e}')
-
-@dp.callback_query(F.data.startswith('load_file_idx:'))
-async def load_selected_file_callback(c: types.CallbackQuery, state: FSMContext, code_processor: CodeProcessor, message_splitter: MessageSplitter, feedback_logger: FeedbackLogger, context_manager: ContextManager):
-    await c.answer()
-    try:
-        file_index = int(c.data.split(':')[1])
-    except (ValueError, IndexError):
-        await c.message.answer('❌ Неверный формат запроса.')
-        return
-
-    data = await state.get_data()
-    files = data.get('archive_file')
-    archive_name = data.get('archive_name')
-
-    if not files or file_index < 0 or file_index >= len(files):
-        await c.message.answer("❌ Файл не найден.")
-        return
-
-    selected_name, selected_code = files[file_index]
-    await c.message.answer(f"✅ Загружен файл: `{selected_name}` в контекст.", parse_mode="Markdown")
-
-    context_before_save = await context_manager.get_context(c.from_user.id)
-    current_metadata = context_before_save.metadata if context_before_save else {}
-    updated_metadata = {**current_metadata, 'source_file': selected_name}
-
-    await _load_and_analyze_file(
-        bot=bot,
-        message=c.message,
-        state=state,
-        code_processor=code_processor,
-        context_manager=context_manager,
-        message_splitter=message_splitter,
-        feedback_logger=feedback_logger,
-        file_name=selected_name,
-        code=selected_code,
-        is_from_file=True,
-        user_id=c.from_user.id
-    )
 
 @dp.callback_query(F.data.startswith('switch_file_idx:'))
 async def switch_file_from_archive(
@@ -888,7 +804,8 @@ async def process_analysis_selection(
         context.code,
         mode_key,
         language=context.language,
-        is_from_file=context.is_from_file
+        is_from_file=context.is_from_file,
+        metadata=context.metadata
     )
 
     mode_title = prompts.get_mode_title_by_key(mode_key)

@@ -19,7 +19,8 @@ class BotConfig:
     redis_password: Optional[str]
     cache_ttl: int
     cache_prefix: str
-    llm_timeout: int  # таймаут запроса к LLM (секунды)
+    llm_timeout: int
+    proxy_url: str
 
     @classmethod
     def from_env(cls):
@@ -55,6 +56,10 @@ class BotConfig:
             cache_ttl=int(os.getenv('CACHE_TTL', 86400)),
             cache_prefix=os.getenv('CACHE_PREFIX', 'llm_cache'),
             llm_timeout=int(os.getenv('LLM_TIMEOUT', '300')),
+            proxy_url = os.getenv(
+                    'PROXY_URL',
+                    'http://jH4Ld4:eL6kom@200.71.126.196:9761'
+                )
         )
 
 try:

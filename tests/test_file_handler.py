@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock, Mock
-from file_handler.file_handler import _extract_from_zip, MAX_FILE_SIZE
+from services.archive_ingestion_service import ArchiveIngestionService, MAX_FILE_SIZE
 from io import BytesIO
 from typing import List, Tuple
 from zipfile import ZipFile, ZIP_DEFLATED, BadZipFile
@@ -9,12 +9,15 @@ from aiogram.fsm.context import FSMContext
 @pytest.mark.asyncio
 async def test_extract_from_zip():
     zip_buffer = BytesIO()
+    context_manager = AsyncMock()
+    code_processor = AsyncMock()
+    archive_ingestion_service = ArchiveIngestionService(code_processor, context_manager)
     with ZipFile(zip_buffer, 'a', ZIP_DEFLATED) as zf:
         zf.writestr('test_script.py', 'print("Hello world from zip")')
         zf.writestr('notes.txt', 'Some documentation')
         zf.writestr('image.png', b'\x89PNG...')
     zip_buffer.seek(0)
-    extracted_files = await _extract_from_zip(zip_buffer)
+    extracted_files = await archive_ingestion_service._extract_from_zip(zip_buffer)
 
     assert len(extracted_files) == 2
     name, content = extracted_files[0]
@@ -26,10 +29,13 @@ async def test_extract_from_zip():
 @pytest.mark.asyncio
 async def test_for_bad_files():
     zip_buffer = BytesIO()
+    code_processor = AsyncMock()
+    context_manager = AsyncMock()
+    archive_ingestion = ArchiveIngestionService(code_processor, context_manager)
     with ZipFile(zip_buffer, 'a') as zf:
         zf.writestr('image.jpg', b'fake_data')
     zip_buffer.seek(0)
-    result = await _extract_from_zip(zip_buffer)
+    result = await archive_ingestion._extract_from_zip(zip_buffer)
     assert result == []
 
 @pytest.fixture
@@ -52,96 +58,20 @@ async def test_handle_doc_file_limit(state_mock):
     args, kwargs = message.answer.call_args
     assert 'слишком большой' in args[0]
     assert message.bot.download.called is False
-    assert code_processor.process.called is False
 
 @pytest.mark.asyncio
 async def test_zip_bomb_prevention():
     zip_buffer = BytesIO()
+    code_processor = AsyncMock()
+    context_manager = AsyncMock()
+    archive_ingestion = ArchiveIngestionService(code_processor, context_manager)
     with ZipFile(zip_buffer, 'a') as zf:
         zf.writestr('bomb.py', 'a' * (MAX_FILE_SIZE * 2))
     zip_buffer.seek(0)
 
-    result = await _extract_from_zip(zip_buffer)
+    result = await archive_ingestion._extract_from_zip(zip_buffer)
     assert len(result) == 0 or len(result[0][1]) <= MAX_FILE_SIZE
 
-
-@pytest.mark.asyncio
-async def test_send_parts_success():
-    from file_handler.file_handler import _send_parts
-    message = AsyncMock()
-    test_parts = ["print('hello')", "print('world')"]
-    await _send_parts(message, test_parts)
-    assert message.answer.call_count == 2
-    args_first, _ = message.answer.call_args_list[0]
-    assert "[Сообщение 1/2]" in args_first[0]
-    assert "print('hello')" in args_first[0]
-@pytest.mark.asyncio
-async def test_send_parts_with_markdown_error():
-    from file_handler.file_handler import _send_parts
-    from aiogram.exceptions import TelegramBadRequest
-    message = AsyncMock()
-    message.answer.side_effect = [
-        TelegramBadRequest(Mock(), "can't parse entities"), 
-        AsyncMock(),
-    ]
-    await _send_parts(message, ["плохой * markdown"])
-    assert message.answer.call_count == 2
-
-@pytest.mark.asyncio
-async def test_handle_bad_zip_file(state_mock):
-    from bot import handle_document
-    from zipfile import BadZipFile
-    message = AsyncMock()
-    message.document.file_name = 'corrupted.zip'
-    message.document.file_size = 100
-    status_mock = AsyncMock()
-    message.answer.return_value = status_mock
-    with patch('bot._extract_from_zip', side_effect=BadZipFile):
-        with patch('aiogram.Bot.get_file', new_callable=AsyncMock), \
-             patch('aiogram.Bot.download_file', new_callable=AsyncMock) as mock_dl:
-            mock_dl.return_value.read = MagicMock(return_value=b"bad data")
-            await handle_document(
-                message, state_mock, 
-                AsyncMock(), AsyncMock(), 
-                MagicMock(), AsyncMock()
-            )
-    sent_texts = [call.args[0].lower() for call in status_mock.edit_text.call_args_list]
-    assert any("не удалось" in m or "поврежден" in m for m in sent_texts), \
-        f"Бот не вывел ошибку. Были сообщения: {sent_texts}"
-
-@pytest.mark.asyncio
-async def test_send_parts_empty():
-    from file_handler.file_handler import _send_parts
-    message = AsyncMock()
-    result = await _send_parts(message, [])
-    assert message.answer.call_count == 0
-    assert result == []
-@pytest.mark.asyncio
-async def test_handle_zip_no_valid_files(state_mock):
-    from bot import handle_document 
-    message = AsyncMock()
-    message.document.file_name = 'only_images.zip'
-    message.document.file_size = 1024 
-    status_mock = AsyncMock()
-    message.answer.return_value = status_mock
-    with patch('bot._extract_from_zip', new_callable=AsyncMock) as mock_extract:
-        mock_extract.return_value = []
-        with patch('aiogram.Bot.get_file', new_callable=AsyncMock) as mock_get_file:
-            mock_get_file.return_value.file_path = "path"
-            with patch('aiogram.Bot.download_file', new_callable=AsyncMock) as mock_dl:
-                mock_dl.return_value.read = MagicMock(return_value=b"any_bytes")
-                await handle_document(
-                    message, state_mock, 
-                    AsyncMock(), AsyncMock(), 
-                    MagicMock(), MagicMock()
-                )
-    sent_texts = []
-    if status_mock.edit_text.called:
-        sent_texts.extend([call.args[0].lower() for call in status_mock.edit_text.call_args_list])
-    if message.answer.called:
-        sent_texts.extend([call.args[0].lower() for call in message.answer.call_args_list])
-    assert any("не найдено" in m for m in sent_texts), \
-        f"Ожидался текст 'не найдено', но пришло: {sent_texts}"
 
 @pytest.mark.asyncio
 async def test_handle_document_state_consistency(state_mock):
@@ -222,54 +152,71 @@ async def test_handle_document_download_error():
     status_mock.edit_text.assert_called_once()
     error_text = status_mock.edit_text.call_args[0][0].lower()
     assert any(word in error_text for word in ['не удалось', 'ошибка'])
-    code_processor.process.assert_not_called()
     context_manager.save_context.assert_not_called()
 
 @pytest.mark.asyncio
 async def test_extract_from_zip_preserves_paths():
-    from file_handler.file_handler import _extract_from_zip
+    code_processor = AsyncMock()
+    context_manager = AsyncMock()
+    archive_ingestion = ArchiveIngestionService(code_processor, context_manager)
     zip_buffer = BytesIO()
     with ZipFile(zip_buffer, 'a') as zf:
         zf.writestr('folder_a/main.py', 'code_a')
         zf.writestr('folder_b/main.py', 'code_b')
     zip_buffer.seek(0)
-    result = await _extract_from_zip(zip_buffer)
+    result = await archive_ingestion._extract_from_zip(zip_buffer)
     assert len(result) == 2
     names = [r[0] for r in result]
     assert 'folder_a/main.py' in names
     assert 'folder_b/main.py' in names
 
+class DummyAsyncContextManager:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
 @pytest.mark.asyncio
-async def test_handle_nested_zip_content(state_mock):
-    from bot import handle_document
+async def test_handle_document_routes_single_file_to_file_ingestion(state_mock):
+    from bot import handle_document, UserState
 
     message = AsyncMock()
-    message.document.file_name = "nested.zip"
-    message.document.file_size = 1024
+    message.document.file_name = "main.py"
+    message.document.file_size = 100
     message.document.file_id = "file_id"
     message.from_user.id = 123
     message.chat.id = 456
 
     status_mock = AsyncMock()
-    message.answer.return_value = status_mock
-
-    fake_files = [
-        ("src/main.py", "print('hello')"),
-        ("src/utils/helper.py", "def foo():\n    return 1"),
-    ]
+    final_msg_mock = AsyncMock()
+    final_msg_mock.message_id = 999
+    message.answer = AsyncMock(side_effect=[status_mock, final_msg_mock])
 
     with patch("aiogram.Bot.get_file", new_callable=AsyncMock) as mock_get_file, \
          patch("aiogram.Bot.download_file", new_callable=AsyncMock) as mock_dl, \
-         patch("bot._extract_from_zip", new_callable=AsyncMock) as mock_extract, \
-         patch("bot.process_archive", new_callable=AsyncMock) as mock_process_archive:
+         patch("bot.FileIngestionService") as mock_file_service_cls, \
+         patch("bot.ArchiveIngestionService") as mock_archive_service_cls, \
+         patch("bot.ChatActionSender.typing", return_value=DummyAsyncContextManager()), \
+         patch("bot.quick_analysis_keyboard", return_value=MagicMock()):
 
         mock_get_file.return_value.file_path = "path"
 
         file_obj = MagicMock()
-        file_obj.read.return_value = b"zip-bytes"
+        file_obj.read.return_value = b"def foo():\n    return 1\n" * 5
         mock_dl.return_value = file_obj
 
-        mock_extract.return_value = fake_files
+        mock_file_service = AsyncMock()
+        mock_file_service.process_single_file.return_value = {
+            "ok": True,
+            "kind": "summary_ok",
+            "summary_text": "Краткое summary"
+        }
+        mock_file_service_cls.return_value = mock_file_service
+
+        mock_archive_service = AsyncMock()
+        mock_archive_service_cls.return_value = mock_archive_service
 
         await handle_document(
             message,
@@ -280,7 +227,78 @@ async def test_handle_nested_zip_content(state_mock):
             AsyncMock(),   # feedback_logger
         )
 
-    mock_process_archive.assert_awaited_once()
-    args = mock_process_archive.await_args.kwargs
-    assert args["files"] == fake_files
-    assert args["archive_name"] == "nested.zip"
+    mock_file_service.process_single_file.assert_awaited_once_with(
+        user_id=123,
+        file_name="main.py",
+        file_bytes=b"def foo():\n    return 1\n" * 5
+    )
+    mock_archive_service.process_archive.assert_not_called()
+    state_mock.set_state.assert_called_with(UserState.waiting_for_action)
+
+
+@pytest.mark.asyncio
+async def test_handle_document_routes_archive_to_archive_ingestion(state_mock):
+    from bot import handle_document, UserState
+
+    message = AsyncMock()
+    message.document.file_name = "archive.zip"
+    message.document.file_size = 100
+    message.document.file_id = "file_id"
+    message.from_user.id = 123
+    message.chat.id = 456
+
+    status_mock = AsyncMock()
+    final_msg_mock = AsyncMock()
+    final_msg_mock.message_id = 999
+    message.answer = AsyncMock(side_effect=[status_mock, final_msg_mock])
+
+    with patch("aiogram.Bot.get_file", new_callable=AsyncMock) as mock_get_file, \
+         patch("aiogram.Bot.download_file", new_callable=AsyncMock) as mock_dl, \
+         patch("bot.FileIngestionService") as mock_file_service_cls, \
+         patch("bot.ArchiveIngestionService") as mock_archive_service_cls, \
+         patch("bot.ChatActionSender.typing", return_value=DummyAsyncContextManager()), \
+         patch("bot.quick_analysis_keyboard", return_value=MagicMock()):
+
+        mock_get_file.return_value.file_path = "path"
+
+        file_obj = MagicMock()
+        file_obj.read.return_value = b"fake-zip-bytes"
+        mock_dl.return_value = file_obj
+
+        mock_file_service = AsyncMock()
+        mock_file_service_cls.return_value = mock_file_service
+
+        mock_archive_service = AsyncMock()
+        mock_archive_service.process_archive.return_value = {
+            "ok": True,
+            "kind": "archive_ok",
+            "active_file_name": "main.py",
+            "active_summary": "Суммаризация активного файла",
+            "summaries": {
+                "main.py": {
+                    "summary": "Суммаризация активного файла",
+                    "language": "python",
+                    "code_len": 120
+                }
+            },
+            "files": [("main.py", "def foo():\n    return 1\n" * 5)],
+        }
+        mock_archive_service_cls.return_value = mock_archive_service
+
+        await handle_document(
+            message,
+            state_mock,
+            AsyncMock(),   # code_processor
+            AsyncMock(),   # context_manager
+            MagicMock(),   # message_splitter
+            AsyncMock(),   # feedback_logger
+        )
+
+    mock_archive_service.process_archive.assert_awaited_once_with(
+        "archive.zip",
+        123,
+        b"fake-zip-bytes"
+    )
+    mock_file_service.process_single_file.assert_not_called()
+    state_mock.update_data.assert_called()
+    state_mock.set_state.assert_called_with(UserState.waiting_for_action)

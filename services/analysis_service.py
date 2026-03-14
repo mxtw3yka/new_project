@@ -41,7 +41,7 @@ class AnalysisService:
             code=strippred_text,
             mode=None,
             language=language,
-            is_from_file=False,
+            is_from_file=False
         )
         try:
             summary = await self.code_processor.quick_summary(
@@ -100,7 +100,8 @@ class AnalysisService:
                     code=context.code,
                     mode=mode_key,
                     language=context.language,
-                    is_from_file=context.is_from_file
+                    is_from_file=context.is_from_file,
+                    metadata=context.metadata
                 )
                 return {
                     'ok': True,
