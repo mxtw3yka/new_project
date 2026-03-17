@@ -1,5 +1,6 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from prompts import get_mode_by_key_or_title, MODES
+from feedback.log_feedback import BAD_FEEDBACK_REASONS
 
 def get_mode_names():
     return [mode_data.get('title', mode_key).strip() for mode_key, mode_data in MODES.items()]
@@ -105,5 +106,49 @@ def _build_code_download_kb(download_id: str) -> InlineKeyboardMarkup:
                 text="⬇️ Скачать код",
                 callback_data=f"download_code_block:{download_id}"
             )]
+        ]
+    )
+
+def feedback_reasons_kb(message_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=BAD_FEEDBACK_REASONS["wrong_intent"],
+                    callback_data=f"feedback_reason:{message_id}:wrong_intent"
+                ),
+                InlineKeyboardButton(
+                    text=BAD_FEEDBACK_REASONS["too_shallow"],
+                    callback_data=f"feedback_reason:{message_id}:too_shallow"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=BAD_FEEDBACK_REASONS["hallucination"],
+                    callback_data=f"feedback_reason:{message_id}:hallucination"
+                ),
+                InlineKeyboardButton(
+                    text=BAD_FEEDBACK_REASONS["too_long"],
+                    callback_data=f"feedback_reason:{message_id}:too_long"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=BAD_FEEDBACK_REASONS["bad_format"],
+                    callback_data=f"feedback_reason:{message_id}:bad_format"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=BAD_FEEDBACK_REASONS["other"],
+                    callback_data=f"feedback_reason:{message_id}:other"
+                ),
+            ],
+        ]
+    )
+def feedback_thanks_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text='↩️ В главное меню', callback_data='feedback_back_to_menu')]
         ]
     )

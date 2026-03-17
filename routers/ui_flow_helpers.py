@@ -81,11 +81,11 @@ def build_code_preview(code: str, max_len: int = 400) -> str:
     preview = code[:max_len] + "..." if len(code) > max_len else code
     return preview.replace('`','\\`')
 
-def build_my_code_text(context: Any, preview_len: int = 400) -> str:
+def build_my_code_text(context: Any, archive_name: str | None = None, preview_len: int = 400) -> str:
     mode_title = prompts.get_mode_title_by_key(context.mode) if context.mode else 'Не выбран'
     preview = build_code_preview(context.code, max_len=preview_len)
     text_parts = [
-        "📁 Последний код",
+        "📁 Мой код\n",
         f"*Режим*: {mode_title}",
         f"*Язык*: {context.language or 'Не определен'}",
         f"*Длина*: {len(context.code)} симв.",
@@ -93,11 +93,14 @@ def build_my_code_text(context: Any, preview_len: int = 400) -> str:
     ]
     if context.is_from_file:
         source_file_name = get_current_source(context)
-        if source_file_name:
-            text_parts.append(f'Файл: {source_file_name}')
+        if source_file_name and archive_name:
+            text_parts.append(f'*Архив*: {archive_name}')
+            text_parts.append(f'*Источник*: {source_file_name}')
+        elif source_file_name:
+            text_parts.append(f'*Источник*: {source_file_name}')
         else:
-            text_parts.append(f'Тип: из файла')
+            text_parts.append(f'*Источник*: из файла')
     else:
-        text_parts.append('Тип: из сообщения')
+        text_parts.append('*Источник*: из сообщения')
     text_parts.append(f'```\n{preview}\n```')
     return "\n".join(text_parts)

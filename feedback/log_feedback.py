@@ -4,6 +4,15 @@ from pathlib import Path
 from typing import Dict, Any
 import logging
 
+BAD_FEEDBACK_REASONS = {
+    "wrong_intent": "Не понял задачу",
+    "too_shallow": "Слишком поверхностно",
+    "hallucination": "Ошибки / галлюцинации",
+    "too_long": "Слишком длинно",
+    "bad_format": "Неподходящий формат",
+    "other": "Другое",
+}
+
 class FeedbackLogger:
     def __init__(self, log_dir: str = 'logs/feedback'):
         self.log_dir = Path(log_dir)
@@ -19,7 +28,9 @@ class FeedbackLogger:
             handler.setFormatter(formatter)
             self.logger.addHandler(handler)
 
-    async def log_feedback(self, user_id: int, query: str, response: str, rating: str, feedback_text: str = '', metadata: Dict[str, Any] = None):
+    async def log_feedback(self, user_id: int, query: str, response: str, rating: str, feedback_text: str = '', metadata: Dict[str, Any] | None = None, reason_code: str = "",):
+        metadata = metadata or {}
+        reason_label = BAD_FEEDBACK_REASONS.get(reason_code, "")
         entry = {
             "timestamp": datetime.now().isoformat(),
             "user_id": user_id,
@@ -27,11 +38,14 @@ class FeedbackLogger:
             "response_preview": response[:200] if response else "",
             "rating": rating,
             "feedback_text": feedback_text,
-            "metadata": metadata or {},
+            "reason_code": reason_code,
+            "reason_label": reason_label,
+            "metadata": metadata,
             "context": {
                 "has_code": bool(query),
-                "query_length": len(query) if query else 0
-            }
+                "query_length": len(query) if query else 0,
+                "response_length": len(response) if response else 0,
+            },
         }
         log_file = self.log_dir / 'feedback.jsonl'
         try:

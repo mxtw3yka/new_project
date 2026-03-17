@@ -58,11 +58,17 @@ async def handle_document(
                     await state.set_state(UserState.waiting_for_file)
                     return
                 try:
-                    await status.edit_text(summary_result['summary_text'], parse_mode="Markdown")
+                    await status.edit_text(f"✅ Код получен\n\n📊 Краткая сводка:\n{summary_result['summary_text']}", parse_mode="Markdown")
                 except TelegramBadRequest:
                     await status.edit_text(
                         escape_markdown_outside_code_blocks(summary_result['summary_text']),
                         parse_mode="Markdown"
+                    )
+                await state.update_data(
+                    archive_file=None,
+                    archive_name=None,
+                    archive_summaries=None,
+                    active_file_name=None,
                     )
         elif ext in ARCHIVE_EXTENSION:
             async with ChatActionSender.typing(bot=bot,chat_id=message.chat.id):
@@ -75,10 +81,10 @@ async def handle_document(
                 archive_file=result['files'],
                 archive_name=file_name,
                 archive_summaries=result['summaries'],
-                archive_filename=result['active_file_name']
+                archive_file_name=result['active_file_name']
                 )
                 await status.edit_text(
-                    f"Архив обработан!\n\nАктивный файл: {result['active_file_name']}\n\n{result['active_summary']}",
+                    f"✅️ Архив обработан!\n\n📂 Активный файл: {result['active_file_name']}\n\n📊 Краткая сводка:\n{result['active_summary']}",
                     parse_mode='Markdown'
                 )
         else:

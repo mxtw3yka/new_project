@@ -25,12 +25,10 @@ async def show_my_code(
         await c.answer("Нет сохранённого кода", show_alert=True)
         return
 
-    text = build_my_code_text(context)
-
     data = await state.get_data()
     archive_files = data.get("archive_file")
     archive_name = data.get("archive_name")
-
+    text = build_my_code_text(context, archive_name)
     if archive_files and archive_name:
         reply_markup = my_code_with_archive_kb(
             current_filename=get_current_source(context),
@@ -100,7 +98,7 @@ async def switch_file_from_archive(
     )
 
     updated_context = await context_manager.get_context(c.from_user.id)
-    text = build_my_code_text(updated_context)
+    text = build_my_code_text(updated_context, archive_name)
 
     reply_markup = my_code_with_archive_kb(
         current_filename=selected_name,

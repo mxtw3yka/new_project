@@ -99,19 +99,28 @@ class CodeProcessor:
             response = await generate(prompt, mode)
             if not response:
                 self.logger.error(f'Пустой ответ от генерации для user_{user_id}')
-                return {'success': False, 'message': 'Нейросеть вернула пустой ответ'}
+                return {'success': False, 'message': 'Нейросеть вернула пустой текст ответа. Попробуйте еще раз.'}
+            raw_response = response
+            self.logger.info(f'Сырой ответ для user_{user_id}: len={len(raw_response)}')
 
             cleanup_patterns = [
                 r'⛔ СТРОГИЕ ПРАВИЛА:.*?(?=\n\n|$)',
                 r'Что разобрать\?.*?(?=\n\n|$)',
-                r'🔎 Нашёл:.*?(?=\n\n|$)',
                 r'^\d+\.\s+НЕ пиши.*?(?=\n\n|$)',
             ]
             import re
             for pattern in cleanup_patterns:
                 response = re.sub(pattern, '', response, flags=re.DOTALL | re.IGNORECASE)
-                response = response.strip()
-            response = validate_markdown_pairs(response)
+            response = validate_markdown_pairs(response).strip()
+            self.logger.info(f'Очищенный ответ для user_{user_id}: len={len(response)}')
+            if not response:
+                self.logger.error(
+                    f'Ответ стал пустым после постобработки для user_{user_id}'
+                )
+                return {
+                    'success': False,
+                    'message': 'Нейросеть вернула пустой ответ после очистки'
+                }
             if self.redis and cache_key:
                 try:
                     await self.redis.setex(cache_key, config.cache_ttl, response)
@@ -153,9 +162,14 @@ class CodeProcessor:
         try:
             prompt = prompts.QUICK_SUMMARY_PROMPT.format(code=code)
             response = await generate(prompt, mode='quick_summary')
-            if not response:
+            if not response or not response.strip():
                 return {'success': False, "message": 'Не удалось получить сводку'}
-
+            response = response.strip()
+            if not response:
+                return {
+                    'success': False,
+                    'message': "Сводка оказалась пустой"
+                }
             summary_data = self._parse_summary(response)
             return {
                 'success': True,

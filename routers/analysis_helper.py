@@ -9,10 +9,12 @@ def should_offer_full_response_download(mode_key: str, action_key: str, button_t
         "fix_bugs",
         "rewrite",
         "generate_tests",
+        "key_points",
+        "function_docs",
     }
 
     downloadable_mode_keys = {
-        "commenting",
+        "comments",
         "refactor",
         "code_generation",
     }

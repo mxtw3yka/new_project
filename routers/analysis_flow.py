@@ -53,12 +53,18 @@ async def handle_code_and_summary(
             return
 
     try:
-        await waiting_msg.edit_text(summary_result['summary_text'], parse_mode="Markdown")
+        await waiting_msg.edit_text(f"✅ Код получен\n\n📊 Краткая сводка:\n{summary_result['summary_text']}", parse_mode="Markdown")
     except TelegramBadRequest:
         await waiting_msg.edit_text(
             escape_markdown_outside_code_blocks(summary_result['summary_text']),
             parse_mode="Markdown"
         )
+    await state.update_data(
+        archive_file=None,
+        archive_name=None,
+        archive_summaries=None,
+        active_file_name=None,
+    )
 
     msg = await message.answer(
         "📊 Выберите направление анализа: ",
@@ -286,14 +292,15 @@ async def process_quick_action(
         )
 
         actions_kb = quick_actions_keyboard(result['mode_title'])
-        await c.message.answer(
+        quick_msg = await c.message.answer(
             "Что дальше? ",
             reply_markup=actions_kb,
             parse_mode="Markdown"
         )
+        await state.update_data(quick_action_msg_id=quick_msg.message_id)
         return
 
-    header = f"*Режим*: {safe_mode}\n*Действие*: {safe_action}\n\n"
+    header = f"✅ Анализ выполнен!\n\n*Режим*: {safe_mode}\n*Действие*: {safe_action}\n\n"
     full_text = header + result['message']
     parts = message_splitter.split_message(full_text)
     last_msg = None
@@ -340,11 +347,12 @@ async def process_quick_action(
             pass
 
     actions_kb = quick_actions_keyboard(result['mode_title'])
-    await c.message.answer(
-        "Что дальше? ",
+    quick_msg = await c.message.answer(
+        "Что разберем дальше?",
         reply_markup=actions_kb,
         parse_mode="Markdown"
     )
+    await state.update_data(quick_action_msg_id=quick_msg.message_id)
 
 @router.callback_query(F.data.startswith("download_full_response:"))
 async def download_full_response_handler(c: types.CallbackQuery, state: FSMContext):
