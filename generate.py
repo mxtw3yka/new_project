@@ -19,9 +19,13 @@ def _resolve_mode_key(mode: str | None) -> str | None:
     if not mode:
         return None
 
+    if mode in prompts.SYSTEM_PROMPTS:
+        return mode
+
     for key, data in prompts.MODES.items():
         if data.get("title") == mode or key == mode:
             return key
+
     return None
 
 

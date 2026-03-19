@@ -143,7 +143,6 @@ async def handle_back_to_menu(
     data = await state.get_data()
 
     response_message_id = data.get('pending_response_message_id')
-    quick_action_msg_id = data.get('quick_action_msg_id')
 
     username = (
         f"{user.first_name} {user.last_name}"
@@ -155,6 +154,7 @@ async def handle_back_to_menu(
 
     context = await context_manager.get_context(user.id)
     has_context = context is not None and context.code is not None
+    content_kind = (context.metadata or {}).get("detected_kind", "code") if has_context else None
     if response_message_id:
         try:
             await bot.edit_message_reply_markup(
@@ -167,7 +167,7 @@ async def handle_back_to_menu(
     try:
         await c.message.edit_text(
             text,
-            reply_markup=main_menu(has_context=has_context),
+            reply_markup=main_menu(has_context=has_context, content_kind=content_kind),
             parse_mode="Markdown"
         )
     except TelegramBadRequest as e:

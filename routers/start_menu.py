@@ -36,9 +36,11 @@ async def cmd_start(message: types.Message, state: FSMContext, context_manager: 
         )
     context = await context_manager.get_context(message.from_user.id)
     has_context = context is not None and context.code is not None
+    content_kind = (context.metadata or {}).get("detected_kind", "code") if has_context else None
+
     await message.answer(
         prompts.TEXTS['start'].format(username=username),
-        reply_markup=main_menu(has_context=has_context),
+        reply_markup=main_menu(has_context=has_context, content_kind=content_kind),
         parse_mode="Markdown"
     )
 
@@ -83,7 +85,7 @@ async def back_or_cancel(c: types.CallbackQuery, state: FSMContext, context_mana
     archive_file = data.get('archive_file')
     archive_name = data.get('archive_name')
     last_download_message_id = data.get('last_download_message_id')
-
+    context = await context_manager.get_context(c.from_user.id)
     await state.clear()
     await state.set_state(UserState.waiting_for_code)
 
@@ -101,7 +103,7 @@ async def back_or_cancel(c: types.CallbackQuery, state: FSMContext, context_mana
     text = prompts.TEXTS['start'].format(username=username)
     context = await context_manager.get_context(c.from_user.id)
     has_context = context is not None and context.code is not None
-
+    content_kind = (context.metadata or {}).get("detected_kind", "code") if has_context else None
     try:
         if last_download_message_id and c.message.message_id < last_download_message_id:
             try:
@@ -110,13 +112,13 @@ async def back_or_cancel(c: types.CallbackQuery, state: FSMContext, context_mana
                 pass
             await c.message.answer(
                 text,
-                reply_markup=main_menu(has_context=has_context),
+                reply_markup=main_menu(has_context=has_context, content_kind=content_kind),
                 parse_mode="Markdown"
             )
         else:
             await c.message.edit_text(
                 text,
-                reply_markup=main_menu(has_context=has_context),
+                reply_markup=main_menu(has_context=has_context, content_kind=content_kind),
                 parse_mode="Markdown"
             )
     except TelegramBadRequest as e:

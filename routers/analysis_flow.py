@@ -15,7 +15,7 @@ from routers.ui_flow_helpers import deactivate_previous_response_markup, merge_i
 import uuid
 from routers.analysis_helper import should_offer_full_response_download, escape_markdown_text, extract_pure_code_from_response, get_extension_by_language, build_response_preview
 from utils.download import store_full_response_download, build_full_response_download_kb, handle_full_response_download_callback
-
+from prompts import MODE_HEADERS, FOLLOWUP_HEADERS
 router = Router()
 
 @router.message(StateFilter(UserState.waiting_for_code), F.text, ~F.text.startswith("/"))
@@ -66,11 +66,14 @@ async def handle_code_and_summary(
         active_file_name=None,
     )
 
+    mode_key = summary_result.get("mode_key", "code_review")
+    text = MODE_HEADERS.get(mode_key, "👇 Что делаем дальше?")
     msg = await message.answer(
-        "📊 Выберите направление анализа: ",
-        reply_markup=quick_analysis_keyboard()
+        text,
+        reply_markup=quick_actions_keyboard(mode_key)
     )
-    await state.update_data(analysis_msg_id=msg.message_id)
+    await state.update_data(analysis_msg_id=msg.message_id, selected_mode=mode_key,)
+    await state.update_data(detected_kind=summary_result.get("detected_kind", "code"))
     await state.set_state(UserState.waiting_for_action)
 
 @router.callback_query(F.data.startswith("analysis:"))
@@ -104,7 +107,7 @@ async def process_analysis_selection(
         text = prompts.TEXTS["start"].format(username=username)
         context = await context_manager.get_context(c.from_user.id)
         has_context = context is not None and context.code is not None
-
+        content_kind = (context.metadata or {}).get("detected_kind", "code") if has_context else None
         try:
             if last_download_message_id and c.message.message_id < last_download_message_id:
                 try:
@@ -113,13 +116,13 @@ async def process_analysis_selection(
                     pass
                 await c.message.answer(
                     text,
-                    reply_markup=main_menu(has_context=has_context),
+                    reply_markup=main_menu(has_context=has_context, content_kind=content_kind),
                     parse_mode="Markdown"
                 )
             else:
                 await c.message.edit_text(
                     text,
-                    reply_markup=main_menu(has_context=has_context),
+                    reply_markup=main_menu(has_context=has_context, content_kind=content_kind),
                     parse_mode="Markdown"
                 )
         except TelegramBadRequest:
@@ -155,12 +158,8 @@ async def process_analysis_selection(
         is_from_file=context.is_from_file,
         metadata=context.metadata
     )
-
+    text = MODE_HEADERS.get(mode_key, "👇 Что делаем дальше?")
     mode_title = prompts.get_mode_title_by_key(mode_key)
-    text = (
-        f"Выбрано направление: {mode_title}\n\n"
-        "Теперь выберите быстрое действие."
-    )
     kb = quick_actions_keyboard(mode_title)
 
     data = await state.get_data()
@@ -292,8 +291,10 @@ async def process_quick_action(
         )
 
         actions_kb = quick_actions_keyboard(result['mode_title'])
+        mode_key = result["mode_key"]
+        text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
         quick_msg = await c.message.answer(
-            "Что дальше? ",
+            text,
             reply_markup=actions_kb,
             parse_mode="Markdown"
         )
@@ -345,10 +346,11 @@ async def process_quick_action(
             )
         except Exception:
             pass
-
+    mode_key = result["mode_key"]
+    text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
     actions_kb = quick_actions_keyboard(result['mode_title'])
     quick_msg = await c.message.answer(
-        "Что разберем дальше?",
+        text,
         reply_markup=actions_kb,
         parse_mode="Markdown"
     )

@@ -5,8 +5,38 @@ from feedback.log_feedback import BAD_FEEDBACK_REASONS
 def get_mode_names():
     return [mode_data.get('title', mode_key).strip() for mode_key, mode_data in MODES.items()]
 
-def main_menu(has_context: bool = False) -> InlineKeyboardMarkup:
-    kb = InlineKeyboardMarkup(inline_keyboard=[
+
+def _build_action_rows(mode_key_or_title: str, row_width: int = 2) -> list[list[InlineKeyboardButton]]:
+    mode_data = get_mode_by_key_or_title(mode_key_or_title)
+    actions = mode_data.get('actions', {})
+
+    rows = []
+    row = []
+
+    for key, data in actions.items():
+        text = data.get('button_text', key).strip()
+        row.append(
+            InlineKeyboardButton(
+                text=text,
+                callback_data=f"action:{key.strip()}"
+            )
+        )
+
+        if len(row) == row_width:
+            rows.append(row)
+            row = []
+
+    if row:
+        rows.append(row)
+
+    return rows
+
+
+def main_menu(
+    has_context: bool = False,
+    content_kind: str | None = None,
+) -> InlineKeyboardMarkup:
+    keyboard = [
         [
             InlineKeyboardButton(text="📎 Загрузить файл", callback_data="upload_file"),
             InlineKeyboardButton(text="📁 Мой код", callback_data="my_code"),
@@ -14,20 +44,35 @@ def main_menu(has_context: bool = False) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(text="❓ Помощь", callback_data="help"),
         ],
-    ])
+    ]
+
     if has_context:
-        analysis_row = [
-            InlineKeyboardButton(text="🔍 Ревью кода", callback_data="analysis:code_review"),
-            InlineKeyboardButton(text="⚡ Оптимизация", callback_data="analysis:optimization"),
-        ]
-        analysis_row2 = [
-            InlineKeyboardButton(text="🧠 Объяснить код", callback_data="analysis:explain"),
-            InlineKeyboardButton(text="📝 Комментарии", callback_data="analysis:comments"),
-        ]
-        kb.inline_keyboard.insert(0, analysis_row2)
-        kb.inline_keyboard.insert(0, analysis_row)
-    
-    return kb
+        normalized_kind = (content_kind or "code").strip().lower()
+
+        if normalized_kind == "code":
+            analysis_rows = [
+                [
+                    InlineKeyboardButton(text="🔍 Ревью кода", callback_data="analysis:code_review"),
+                    InlineKeyboardButton(text="⚡ Оптимизация", callback_data="analysis:optimization"),
+                ],
+                [
+                    InlineKeyboardButton(text="🧠 Объяснить код", callback_data="analysis:explain"),
+                    InlineKeyboardButton(text="📝 Комментарии", callback_data="analysis:comments"),
+                ],
+            ]
+        else:
+            kind_to_mode = {
+                "diff": "diff_review",
+                "log": "log_analysis",
+                "config": "config_review",
+            }
+            mode_key = kind_to_mode.get(normalized_kind, "code_review")
+            analysis_rows = _build_action_rows(mode_key)
+
+        keyboard = analysis_rows + keyboard
+
+    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
 
 def quick_analysis_keyboard() -> InlineKeyboardMarkup:
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -45,29 +90,20 @@ def quick_analysis_keyboard() -> InlineKeyboardMarkup:
     ])
     return kb
 
-def quick_actions_keyboard(mode_title: str) -> InlineKeyboardMarkup:
-    mode_data = get_mode_by_key_or_title(mode_title)
-    actions = mode_data.get('actions', {})
-    buttons = []
-    row = []
-    for key, data in actions.items():
-        text = data.get('button_text', key).strip()
-        row.append(InlineKeyboardButton(text=text, callback_data=f"action:{key.strip()}"))
-        
-        if len(row) == 2:
-            buttons.append(row)
-            row = []
-    if row:
-        buttons.append(row)
+
+def quick_actions_keyboard(mode_key_or_title: str) -> InlineKeyboardMarkup:
+    buttons = _build_action_rows(mode_key_or_title)
     buttons.append([
         InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_main")
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
+
 def cancel_inline_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")]
     ])
+
 
 def feedback_kb(message_id: int = None) -> InlineKeyboardMarkup:
     if message_id:
@@ -80,11 +116,13 @@ def feedback_kb(message_id: int = None) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="👎", callback_data="feedback_bad")
     ]])
 
+
 def my_code_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔄 Очистить", callback_data="clear_code")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")]
     ])
+
 
 def my_code_with_archive_kb(current_filename: str = None, archive_files: list = None, archive_name: str = None) -> InlineKeyboardMarkup:
     keyboard = []
@@ -94,10 +132,12 @@ def my_code_with_archive_kb(current_filename: str = None, archive_files: list = 
             if current_filename is not None and name == current_filename:
                 button_text = f"✅ {name}"
             keyboard.append([InlineKeyboardButton(text=button_text, callback_data=f"switch_file_idx:{idx}")])
+
     keyboard.append([InlineKeyboardButton(text="🔄 Очистить", callback_data="clear_code")])
     keyboard.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")])
 
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
 
 def _build_code_download_kb(download_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(

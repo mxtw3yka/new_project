@@ -183,4 +183,58 @@ async def test_process_single_file_success():
     assert context_manager.saved["mode"] is None
     assert context_manager.saved["language"] == "python"
     assert context_manager.saved["is_from_file"] is True
-    assert context_manager.saved["metadata"] == {"source_file": "main.py"}
+    assert context_manager.saved["metadata"]["source_file"] == "main.py"
+
+@pytest.mark.asyncio
+async def test_process_single_file_log_success():
+    context_manager = FakeContextManager(language="text")
+    code_processor = FakeCodeProcessor(
+        summary_result={"success": True, "message": "Лог успешно проанализирован"}
+    )
+    service = FileIngestionService(context_manager, code_processor)
+
+    file_bytes = (
+        "2026-03-17 18:28:14 - bot - INFO - start\n"
+        "2026-03-17 18:28:15 - bot - ERROR - failed\n"
+    ).encode("utf-8")
+
+    result = await service.process_single_file(
+        user_id=123,
+        file_name="app.log",
+        file_bytes=file_bytes,
+    )
+
+    assert result["ok"] is True
+    assert result["kind"] == "summary_ok"
+    assert result["summary_text"] == "Лог успешно проанализирован"
+    assert context_manager.saved["metadata"]["source_file"] == "app.log"
+    assert context_manager.saved["metadata"]["detected_kind"] == "log"
+
+@pytest.mark.asyncio
+async def test_process_single_file_diff_success():
+    context_manager = FakeContextManager(language="text")
+    code_processor = FakeCodeProcessor(
+        summary_result={"success": True, "message": "Diff успешно проанализирован"}
+    )
+    service = FileIngestionService(context_manager, code_processor)
+
+    diff_text = (
+        "diff --git a/main.py b/main.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/main.py\n"
+        "+++ b/main.py\n"
+        "@@ -1 +1 @@\n"
+        "-print('old')\n"
+        "+print('new')\n"
+    )
+
+    result = await service.process_single_file(
+        user_id=123,
+        file_name="changes.diff",
+        file_bytes=diff_text.encode("utf-8"),
+    )
+
+    assert result["ok"] is True
+    assert result["kind"] == "summary_ok"
+    assert context_manager.saved["metadata"]["source_file"] == "changes.diff"
+    assert context_manager.saved["metadata"]["detected_kind"] == "diff"

@@ -1,58 +1,82 @@
 import prompts
+from services.content_detector import ContentDetector
+from services.mode_routing import get_default_mode_for_kind
 class AnalysisService:
     def __init__(self, code_processor, context_manager):
         self.code_processor = code_processor
         self.context_manager = context_manager
+        self.content_detector = ContentDetector()
 
     async def submit_text_code(self, text: str, user_id: int):
-        user_text = text
-        if not user_text:
-            return {
-                'ok': False,
-                'kind': 'invalid_input',
-                'message': 'Нет кода для анализа'
-            }
-        strippred_text = user_text.strip()
-        if strippred_text.startswith('/'):
+        stripped_text = (text or "").strip()
+
+        if stripped_text.startswith('/'):
             return {
                 'ok': False,
                 'kind': 'command_input',
-                'message': 'Это команда, а не код'
+                'message': 'Это команда, а не контент'
             }
-        if len(strippred_text) < 20:
+
+        detection = self.content_detector.detect(stripped_text)
+        detection_kind = detection.kind
+        default_mode = get_default_mode_for_kind(detection_kind)
+        if detection.kind == 'empty':
+            return {
+                'ok': False,
+                'kind': 'invalid_input',
+                'message': 'Нет контента для анализа'
+            }
+
+        if len(stripped_text) < 20:
             return {
                 'ok': False,
                 'kind': 'short_input',
-                'message': 'Код слишком короткий для анализа'
+                'message': 'Контент слишком короткий для анализа'
             }
-        if not self.code_processor.looks_like_code(strippred_text):
+
+        if detection.kind == 'plain_text':
             return {
                 'ok': False,
                 'kind': 'not_code',
-                'message': "🤔 Это не похоже на программный код.\n\n"
-                "Я понимаю код, который содержит:\n"
-                "• def / function / class / public void\n"
-                "• переменные, циклы, условия\n"
-                "• операторы = += -> : // и т.п.\n\n"
+                'message': (
+                    "🤔 Это не похоже на технический контент.\n\n"
+                    "Я могу разбирать:\n"
+                    "• код\n"
+                    "• diff / patch\n"
+                    "• логи\n"
+                    "• конфиги\n"
+                )
             }
-        language = self.context_manager._detect_language(strippred_text)
+
+        language = detection.language_hint or self.context_manager._detect_language(stripped_text)
+
         await self.context_manager.save_context(
             user_id=user_id,
-            code=strippred_text,
-            mode=None,
+            code=stripped_text,
+            mode=default_mode,
             language=language,
-            is_from_file=False
+            is_from_file=False,
+            metadata={
+                'detected_kind': detection.kind,
+                'detected_confidence': detection.confidence,
+                'detected_reasons': detection.reasons,
+            }
         )
+
         try:
             summary = await self.code_processor.quick_summary(
-                code=strippred_text,
-                language=language
+                code=stripped_text,
+                language=language or "text",
+                detected_kind=detection.kind
             )
             return {
                 'ok': True,
                 'kind': 'summary_ok',
                 'summary_text': summary['message'],
-                'language': language
+                'language': language,
+                'detected_kind': detection.kind,
+                'mode_key': default_mode,
+                'mode_title': prompts.get_mode_title_by_key(default_mode),
             }
         except Exception as e:
             return {
@@ -66,17 +90,17 @@ class AnalysisService:
             return {
                 'ok': False,
                 'kind': 'missing_context',
-                'message': 'Нет кода для анализа'
+                'message': 'Нет контента для анализа'
             }
-        mode_key = prompts.get_mode_by_action_key(action_key)
+        mode_key = context.mode or 'code_review'
+        mode_data = prompts.get_mode_by_key_or_title(mode_key) or {}
+        action_data = mode_data.get('actions', {}).get(action_key)
         if not mode_key:
             return {
                 'ok': False,
                 'kind': 'unknown_action',
                 'message': 'Неизвестное действие'
             }
-        mode_data = prompts.get_mode_by_key_or_title(mode_key) or {}
-        action_data = mode_data.get('actions', {}).get(action_key, {})
         button_text = action_data.get('button_text', action_key)
         mode_title = prompts.get_mode_title_by_key(mode_key)
 

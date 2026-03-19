@@ -6,36 +6,14 @@ import prompts
 from services.exeptions import CodeValidationError, LLMServiceError
 from utils.hashing import compute_hash
 from utils.markdown import validate_markdown_pairs
+from services.content_detector import ContentDetector
 
 class CodeProcessor:
     def __init__(self, logger: Optional[logging.Logger] = None, redis_client=None):
         self.logger = logger or logging.getLogger(__name__)
         self.redis = redis_client
+        self.detector = ContentDetector()
         self.logger.info('CodeProcessor инициализирован')
-
-    def looks_like_code(self, code: str) -> bool:
-        lines = [
-            line.strip() for line in code.split('\n')
-            if line.strip() and not line.strip().startswith('#')
-        ]
-        if not lines:
-            self.logger.debug("looks_like_code: нет значимых строк")
-            return False
-        code_keywords = [
-            'def', 'class', 'if', 'for', 'while', 'return',
-            'import', 'from', 'print', 'function', 'const', 'let', 'var',
-            'public', 'private', 'protected', 'void', 'int', 'string',
-            '=', '==', '!=', '<', '>', '<=', '>=', '+=', '-=', '*=', '/=',
-            '&&', '||', '!', '&', '|', '^', '<<', '>>',
-            '{', '}', '[', ']', '(', ')', ':', ';',
-            'true', 'false', 'null', 'none', 'nan', 'inf',
-        ]
-        code_lower = code.lower()
-        keyword_count = sum(1 for keyword in code_keywords if keyword in code_lower)
-        has_assignment = any(op in code for op in ['=', ':', ':=', '<-'])
-        has_logic = any(op in code for op in ['+', '-', '*', '/', '%', '&&', '||'])
-
-        return keyword_count >= 2 or (has_assignment and has_logic)
 
     async def process(
         self,
@@ -46,32 +24,32 @@ class CodeProcessor:
         action_key: Optional[str] = None
     ) -> Dict[str, any]:
         self.logger.info(
-            f'Начата обработка кода для user_{user_id}, режим: {mode}, '
-            f'action_key={action_key}, is_from_file={is_from_file}, длина кода={len(code)}'
+            f'Начата обработка контента для user_{user_id}, режим: {mode}, '
+            f'action_key={action_key}, is_from_file={is_from_file}, длина={len(code) if code else 0}'
         )
         try:
             if not code or code.strip() == '':
-                self.logger.warning(f"Пустой код от user_{user_id}")
+                self.logger.warning(f"Пустой контент от user_{user_id}")
                 raise CodeValidationError('Вы прислали пустой файл или сообщение.')
 
-            if len(code) < config.min_message_len:
-                self.logger.warning(f"Код слишком короткий ({len(code)} < {config.min_message_len}) от user_{user_id}")
-                raise CodeValidationError('Код слишком короткий')
+            code = code.strip()
 
             if is_from_file:
                 max_allowed = 1500000
-                self.logger.info(f"Режим файла: максимальный размер = {max_allowed} (для текста было бы {config.max_message_len})")
+                self.logger.info(
+                    f"Режим файла: максимальный размер = {max_allowed} "
+                    f"(для текста было бы {config.max_message_len})"
+                )
             else:
                 max_allowed = config.max_message_len
                 self.logger.info(f"Режим текста: максимальный размер = {max_allowed}")
 
             if len(code) > max_allowed:
-                self.logger.warning(f"Код слишком длинный: {len(code)} > {max_allowed} (is_from_file={is_from_file})")
-                raise CodeValidationError('Код слишком длинный для анализа.')
-
-            if not self.looks_like_code(code):
-                self.logger.warning(f"Код не похож на код (user_{user_id})")
-                raise CodeValidationError('Это не похоже на программный код. Пожалуйста проверьте формат.')
+                self.logger.warning(
+                    f"Контент слишком длинный: {len(code)} > {max_allowed} "
+                    f"(is_from_file={is_from_file})"
+                )
+                raise CodeValidationError('Контент слишком длинный для анализа.')
 
         except CodeValidationError as e:
             self.logger.warning(f"Ошибка валидации для user_{user_id}: {e}")
@@ -97,30 +75,25 @@ class CodeProcessor:
         try:
             prompt = self._build_prompt(code, mode, action_key)
             response = await generate(prompt, mode)
+
             if not response:
                 self.logger.error(f'Пустой ответ от генерации для user_{user_id}')
-                return {'success': False, 'message': 'Нейросеть вернула пустой текст ответа. Попробуйте еще раз.'}
-            raw_response = response
-            self.logger.info(f'Сырой ответ для user_{user_id}: len={len(raw_response)}')
+                return {'success': False, 'message': 'Нейросеть вернула пустой ответ'}
 
             cleanup_patterns = [
                 r'⛔ СТРОГИЕ ПРАВИЛА:.*?(?=\n\n|$)',
                 r'Что разобрать\?.*?(?=\n\n|$)',
+                r'🔎 Нашёл:.*?(?=\n\n|$)',
                 r'^\d+\.\s+НЕ пиши.*?(?=\n\n|$)',
             ]
+
             import re
             for pattern in cleanup_patterns:
                 response = re.sub(pattern, '', response, flags=re.DOTALL | re.IGNORECASE)
-            response = validate_markdown_pairs(response).strip()
-            self.logger.info(f'Очищенный ответ для user_{user_id}: len={len(response)}')
-            if not response:
-                self.logger.error(
-                    f'Ответ стал пустым после постобработки для user_{user_id}'
-                )
-                return {
-                    'success': False,
-                    'message': 'Нейросеть вернула пустой ответ после очистки'
-                }
+                response = response.strip()
+
+            response = validate_markdown_pairs(response)
+
             if self.redis and cache_key:
                 try:
                     await self.redis.setex(cache_key, config.cache_ttl, response)
@@ -128,14 +101,19 @@ class CodeProcessor:
                 except Exception as e:
                     self.logger.error(f'Не удалось сохранить ответ в кэш: {e}')
 
-            self.logger.info(f'Успешная обработка для user_{user_id}, длина ответа: {len(response)}')
+            self.logger.info(
+                f'Успешная обработка для user_{user_id}, длина ответа: {len(response)}'
+            )
             return {'success': True, 'message': response}
 
         except LLMServiceError as e:
             self.logger.error(f'Ошибка LLM сервиса: {e}')
             return {'success': False, 'message': str(e)}
         except Exception as e:
-            self.logger.error(f'Необработанная ошибка обработки для user_{user_id}: {e}', exc_info=True)
+            self.logger.error(
+                f'Необработанная ошибка обработки для user_{user_id}: {e}',
+                exc_info=True
+            )
             return {'success': False, 'message': 'Внутренняя ошибка сервера. Попробуйте позже'}
 
     def _build_prompt(self, code: str, mode: str, action_key: Optional[str] = None) -> str:
@@ -157,10 +135,14 @@ class CodeProcessor:
             base += f':{action_key}'
         return base
 
-    async def quick_summary(self, code: str, language: str) -> Dict[str, any]:
+    async def quick_summary(self, code: str, language: str, detected_kind: str = 'code') -> Dict[str, any]:
         self.logger.info(f'Генерация quick_summary для языка {language}, длина кода={len(code)}')
         try:
-            prompt = prompts.QUICK_SUMMARY_PROMPT.format(code=code)
+            prompt_template = prompts.QUICK_SUMMARY_PROMPTS.get(
+                detected_kind,
+                prompts.QUICK_SUMMARY_PROMPTS['code']
+            )
+            prompt = prompt_template.format(code=f"```{language or ''}\n{code}\n```")
             response = await generate(prompt, mode='quick_summary')
             if not response or not response.strip():
                 return {'success': False, "message": 'Не удалось получить сводку'}

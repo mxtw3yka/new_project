@@ -18,11 +18,12 @@ class TestCodeProcessor:
         assert processor.logger == mock_logger
 
     @pytest.mark.parametrize(
-        'code,expected_error', [
+        'code,expected_error',
+        [
             ('', 'Вы прислали пустой файл или сообщение.'),
-            ('x = 3', 'Код слишком короткий'),
-            ('a' * 5000, 'Код слишком длинный для анализа.')
-        ])
+            ('a' * 5000, 'Контент слишком длинный для анализа.'),
+        ]
+    )
     @pytest.mark.asyncio
     async def test_process_validation_errors(self, code, expected_error):
         processor = CodeProcessor()
@@ -37,31 +38,36 @@ class TestCodeProcessor:
     @pytest.mark.asyncio
     async def test_process_success(self):
         test_code = '''def hello():
-        """Функция приветствия"""
-        return "world"
-        '''
+            """Функция приветствия"""
+            return "world"
+            '''
         test_mode = 'Ревью Кода'
         test_user_id = 123
         mock_logger = Mock()
         processor = CodeProcessor(logger=mock_logger)
         mock_response = 'Отличный код! Все соответствует стандартам!'
+
         with patch('services.code_processor.generate', new_callable=AsyncMock) as mock_generate:
             mock_generate.return_value = mock_response
+
             result = await processor.process(
                 code=test_code,
                 mode=test_mode,
                 user_id=test_user_id
             )
+
             assert result['success'] is True
-            assert 'message' in result
-            assert 'error' not in result
             assert result['message'] == mock_response
+
             mock_generate.assert_called_once()
-            call_args = mock_generate.call_args[0][0]
+            prompt = mock_generate.call_args.args[0]
+
             mode_data = prompts.get_mode_by_key_or_title(test_mode)
             expected_description = mode_data['description']
-            assert expected_description.lower() in call_args.lower()
-            assert test_code in call_args
+
+            assert expected_description.lower() in prompt.lower()
+            assert test_code.strip() in prompt
+            assert '```' in prompt
             mock_logger.info.assert_called()
             assert not mock_logger.error.called
 
@@ -115,53 +121,46 @@ class TestCodeProcessor:
     async def test_process_very_short_code(self):
         processor = CodeProcessor()
         test_code = 'a = 1'
-        result = await processor.process(
-            code=test_code,
-            mode='Ревью Кода',
-            user_id=456
-        )
-        assert result['success'] is False
-        assert 'код слишком короткий' in result['message'].lower()
+
+        with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='OK'):
+            result = await processor.process(
+                code=test_code,
+                mode='Ревью Кода',
+                user_id=456
+            )
+
+        assert result['success'] is True
+        assert result['message'] == 'OK'
 
     @pytest.mark.asyncio
     async def test_process_not_like_code(self):
         processor = CodeProcessor()
         test_code = 'Это просто текст, который не похож на код. Он не содержит никаких ключевых слов программирования'
-        result = await processor.process(
-            code=test_code,
-            mode='Ревью Кода',
-            user_id=123
-        )
-        assert result['success'] is False
-        assert 'не похож' in result['message'].lower() or 'код' in result['message'].lower()
+
+        with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='OK'):
+            result = await processor.process(
+                code=test_code,
+                mode='Ревью Кода',
+                user_id=123
+            )
+
+        assert result['success'] is True
+        assert result['message'] == 'OK'
 
     @pytest.mark.asyncio
     async def test_process_looks_like_code_but_short(self):
         processor = CodeProcessor()
         test_code = 'def f(): pass'
-        result = await processor.process(
-            code=test_code,
-            mode='Ревью Кода',
-            user_id=123
-        )
-        assert result['success'] is False
-        assert 'коротк' in result['message'].lower()
 
-    @pytest.mark.parametrize('code,expected', [
-        ('def hello():\n    return "world"', True),
-        ('x = 5 + 3', True),
-        ('if condition:\n    do_something()', True),
-        ('for i in range(10):\n    print(i)', True),
-        ('Это просто текст', False),
-        ('', False),
-        ('   ', False),
-        ('# Это комментарий', False),
-        ('a' * 30, False),
-    ])
-    def test_looks_like_code(self, code, expected):
-        processor = CodeProcessor()
-        result = processor.looks_like_code(code)
-        assert result == expected
+        with patch('services.code_processor.generate', new_callable=AsyncMock, return_value='OK'):
+            result = await processor.process(
+                code=test_code,
+                mode='Ревью Кода',
+                user_id=123
+            )
+
+        assert result['success'] is True
+        assert result['message'] == 'OK'
 
     def test_build_prompt_uses_prompts_module(self):
         processor = CodeProcessor()

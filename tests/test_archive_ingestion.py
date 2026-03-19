@@ -129,7 +129,7 @@ async def test_process_archive_success_one_valid_file(monkeypatch):
     assert context_manager.saved["code"] == valid_code.strip()
     assert context_manager.saved["mode"] is None
     assert context_manager.saved["is_from_file"] is True
-    assert context_manager.saved["metadata"] == {"source_file": "main.py"}
+    assert context_manager.saved["metadata"]["source_file"] == "main.py"
 
 
 @pytest.mark.asyncio
@@ -157,7 +157,7 @@ async def test_process_archive_selects_first_valid_file(monkeypatch):
     assert result["ok"] is True
     assert result["active_file_name"] == "main.py"
     assert context_manager.saved["code"] == valid_code.strip()
-    assert context_manager.saved["metadata"] == {"source_file": "main.py"}
+    assert context_manager.saved["metadata"]["source_file"] == "main.py"
 
 
 @pytest.mark.asyncio
@@ -186,3 +186,58 @@ async def test_process_archive_keeps_invalid_files_in_summaries_but_not_as_activ
     assert "empty.py" in result["summaries"]
     assert "notes.py" in result["summaries"]
     assert result["active_file_name"] == "main.py"
+
+@pytest.mark.asyncio
+async def test_process_archive_success_with_log_file(monkeypatch):
+    context_manager = FakeContextManager()
+    service = ArchiveIngestionService(FakeCodeProcessor(), context_manager)
+
+    log_text = (
+        "2026-03-17 18:28:14 - bot - INFO - start\n"
+        "2026-03-17 18:28:15 - bot - ERROR - failed\n"
+    )
+
+    async def fake_extract(_):
+        return [
+            ("app.log", log_text),
+        ]
+
+    monkeypatch.setattr(service, "_extract_from_zip", fake_extract)
+
+    result = await service.process_archive(
+        file_name="archive.zip",
+        user_id=123,
+        file_bytes=b"fake-zip",
+    )
+
+    assert result["ok"] is True
+    assert result["kind"] == "archive_ok"
+    assert result["active_file_name"] == "app.log"
+    assert context_manager.saved["metadata"]["source_file"] == "app.log"
+    assert context_manager.saved["metadata"]["detected_kind"] == "log"
+
+@pytest.mark.asyncio
+async def test_process_archive_success_with_config_file(monkeypatch):
+    context_manager = FakeContextManager()
+    service = ArchiveIngestionService(FakeCodeProcessor(), context_manager)
+
+    config_text = '{\n  "host": "localhost",\n  "port": 5432\n}'
+
+    async def fake_extract(_):
+        return [
+            ("config.json", config_text),
+        ]
+
+    monkeypatch.setattr(service, "_extract_from_zip", fake_extract)
+
+    result = await service.process_archive(
+        file_name="archive.zip",
+        user_id=123,
+        file_bytes=b"fake-zip",
+    )
+
+    assert result["ok"] is True
+    assert result["kind"] == "archive_ok"
+    assert result["active_file_name"] == "config.json"
+    assert context_manager.saved["metadata"]["source_file"] == "config.json"
+    assert context_manager.saved["metadata"]["detected_kind"] == "config"
