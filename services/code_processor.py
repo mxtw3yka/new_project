@@ -6,13 +6,11 @@ import prompts
 from services.exeptions import CodeValidationError, LLMServiceError
 from utils.hashing import compute_hash
 from utils.markdown import validate_markdown_pairs
-from services.content_detector import ContentDetector
 
 class CodeProcessor:
     def __init__(self, logger: Optional[logging.Logger] = None, redis_client=None):
         self.logger = logger or logging.getLogger(__name__)
         self.redis = redis_client
-        self.detector = ContentDetector()
         self.logger.info('CodeProcessor инициализирован')
 
     async def process(

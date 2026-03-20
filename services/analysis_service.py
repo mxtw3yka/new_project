@@ -82,7 +82,7 @@ class AnalysisService:
             return {
                 'ok': False,
                 'kind': 'summary_error',
-                'message': f'При обработке произошла ошибка {e}'
+                'message': 'Не удалось подготовить краткий обзор. Попробуйте ещё раз.'
             }
     async def run_action_on_saved_code(self, user_id: int, action_key: str):
         context = await self.context_manager.get_context(user_id)
@@ -116,7 +116,7 @@ class AnalysisService:
             return {
                 'ok': False,
                 'kind': 'process_error',
-                'message': f'Ошибка: {e}'
+                'message': 'Не удалось выполнить выбранное действие. Попробуйте ещё раз.'
             }
         if result['success']:
                 await self.context_manager.save_context(

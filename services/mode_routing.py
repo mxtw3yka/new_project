@@ -3,6 +3,7 @@ DEFAULT_MODE_BY_KIND = {
     "diff": "diff_review",
     "log": "log_analysis",
     "config": "config_review",
+    "json_data": "json_analysis"
 }
 
 

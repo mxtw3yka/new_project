@@ -4,21 +4,12 @@ from services.file_ingestion_service import FileIngestionService
 
 
 class FakeCodeProcessor:
-    def __init__(
-        self,
-        looks_like=True,
-        summary_result=None,
-        summary_exception=None,
-    ):
-        self.looks_like = looks_like
+    def __init__(self, summary_result=None, summary_exception=None):
         self.summary_result = summary_result or {
             "success": True,
-            "message": "Краткое summary по файлу"
+            "message": "Краткое summary по файлу",
         }
         self.summary_exception = summary_exception
-
-    def looks_like_code(self, text: str) -> bool:
-        return self.looks_like
 
     async def quick_summary(self, code: str, language: str):
         if self.summary_exception:
@@ -125,7 +116,7 @@ async def test_process_single_file_short_file():
 async def test_process_single_file_not_code():
     service = FileIngestionService(
         FakeContextManager(),
-        FakeCodeProcessor(looks_like=False),
+        FakeCodeProcessor(),
     )
 
     result = await service.process_single_file(
@@ -135,15 +126,13 @@ async def test_process_single_file_not_code():
     )
 
     assert result["ok"] is False
-    assert result["kind"] in {"not_code", "is_not_code"}
-
+    assert result["kind"] == "not_code"
 
 @pytest.mark.asyncio
 async def test_process_single_file_summary_error():
     service = FileIngestionService(
         FakeContextManager(language="python"),
         FakeCodeProcessor(
-            looks_like=True,
             summary_result={"success": False, "message": "Ошибка summary"}
         ),
     )
@@ -163,7 +152,6 @@ async def test_process_single_file_summary_error():
 async def test_process_single_file_success():
     context_manager = FakeContextManager(language="python")
     code_processor = FakeCodeProcessor(
-        looks_like=True,
         summary_result={"success": True, "message": "Файл успешно проанализирован"}
     )
     service = FileIngestionService(context_manager, code_processor)

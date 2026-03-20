@@ -6,13 +6,11 @@ from services.analysis_service import AnalysisService
 class FakeCodeProcessor:
     def __init__(
         self,
-        look_like=True,
         summary_result=None,
         summary_exception=None,
         process_result=None,
         process_exception=None,
     ):
-        self.look_like = look_like
         self.summary_result = summary_result or {
             "success": True,
             "message": "Краткое summary",
@@ -23,9 +21,6 @@ class FakeCodeProcessor:
             "message": "Результат действия",
         }
         self.process_exception = process_exception
-
-    def looks_like_code(self, text: str) -> bool:
-        return self.look_like
 
     async def quick_summary(
         self,
@@ -140,18 +135,18 @@ async def test_submit_text_short_code():
 @pytest.mark.asyncio
 async def test_submit_text_not_code():
     service = AnalysisService(FakeCodeProcessor(), FakeContextManager())
-
-    result = await service.submit_text_code("", 123)
-
+    result = await service.submit_text_code(
+        "Это просто обычный текст, а не программный код",
+        123,
+    )
     assert result["ok"] is False
-    assert result["message"] == "Нет контента для анализа"
-    assert result["kind"] == "invalid_input"
+    assert result["kind"] == "not_code"
 
 
 @pytest.mark.asyncio
 async def test_submit_text_not_look_like_code():
     service = AnalysisService(
-        FakeCodeProcessor(look_like=False),
+        FakeCodeProcessor(),
         FakeContextManager(),
     )
 
@@ -167,7 +162,7 @@ async def test_submit_text_not_look_like_code():
 @pytest.mark.asyncio
 async def test_submit_text_summary_error():
     service = AnalysisService(
-        FakeCodeProcessor(look_like=True, summary_exception=RuntimeError("boom")),
+        FakeCodeProcessor(summary_exception=RuntimeError("boom")),
         FakeContextManager(),
     )
 

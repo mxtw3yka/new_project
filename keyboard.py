@@ -65,6 +65,7 @@ def main_menu(
                 "diff": "diff_review",
                 "log": "log_analysis",
                 "config": "config_review",
+                "json_data": "json_analysis"
             }
             mode_key = kind_to_mode.get(normalized_kind, "code_review")
             analysis_rows = _build_action_rows(mode_key)

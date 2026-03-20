@@ -39,7 +39,7 @@ class FileIngestionService:
             return {
                 'ok': False,
                 'kind': 'decode_error',
-                'message': '❌ Ошибка: Не удалось прочитать файл в кодировке UTF-8.'
+                'message': 'Не удалось прочитать файл в кодировке UTF-8.'
             }
 
         detection = self.content_detector.detect(

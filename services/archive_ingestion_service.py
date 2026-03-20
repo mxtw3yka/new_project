@@ -125,7 +125,7 @@ class ArchiveIngestionService:
 
             if detection.kind == 'empty':
                 summaries[name] = {
-                    'summary': 'Не удалось проанализировать пустой файл.',
+                    'summary': 'Пустой файл.',
                     'language': None,
                     'code_len': 0,
                     'detected_kind': detection.kind,
@@ -173,7 +173,7 @@ class ArchiveIngestionService:
                 valid_files.append((name, content, detection, language))
             else:
                 summaries[name] = {
-                    'summary': f"⚠️ Не удалось проанализировать: {summary_result['message']}",
+                    'summary': f"⚠️ Не удалось подготовить краткий обзор файла",
                     'language': language,
                     'code_len': len(content),
                     'detected_kind': detection.kind,

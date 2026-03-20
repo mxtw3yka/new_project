@@ -125,9 +125,28 @@ MODES = {
             }
         }
     },
+    "json_analysis": {
+        "title": "Анализ JSON",
+        "description": "Проанализируй JSON-данные. Объясни структуру, найди аномалии и помоги со схемой/DTO.",
+        "actions": {
+            "explain_json": {
+                "button_text": "🧭 Структура",
+                "prompt": "Объясни структуру этого JSON: какие верхнеуровневые ключи есть, как устроена вложенность, где объекты, где массивы и как это читать."
+            },
+            "find_json_anomalies": {
+                "button_text": "⚠️ Аномалии",
+                "prompt": "Найди подозрительные или проблемные места в этом JSON. Обрати внимание на: 1) null и пустые значения 2) несогласованные типы 3) подозрительные поля 4) дублирование или странную вложенность"
+            },
+            "generate_json_schema": {
+                "button_text": "🧱 DTO / схема",
+                "prompt": "Предложи DTO или схему для этого JSON. Покажи основные поля, их типы, какие из них обязательные, а какие опциональные. Если уместно, предложи вариант на Pydantic, dataclass или TypeScript interface."
+            }
+        }
+    },
 }
 MODE_HEADERS = {
     "code_review": "🔍 Давайте посмотрим на код\n\nЧто проверить?",
+    "json_analysis": "🧾 Давайте разберём JSON\nЧто посмотреть?",
     "optimization": "⚡ Давайте улучшим код\n\nЧто оптимизируем?",
     "explain": "🧠 Разберёмся вместе\n\nЧто объяснить?",
     "comments": "📝 Добавим ясности\n\nЧто прокомментировать?",
@@ -140,7 +159,7 @@ FOLLOWUP_HEADERS = {
     "optimization": "⚡ Что ещё можно улучшить?",
     "explain": "🧠 Что ещё пояснить?",
     "comments": "📝 Что ещё прокомментировать?",
-
+    "json_data": "🧾 Что ещё посмотреть в JSON?",
     "diff_review": "🧩 Что ещё посмотреть в изменениях?",
     "log_analysis": "📜 Что ещё проверить в логах?",
     "config_review": "⚙️ Что ещё посмотреть в конфиге?",
@@ -170,6 +189,8 @@ IMPORTANT: ALWAYS respond in Russian. Focus on root cause, evidence from logs, a
 
     "config_review": """You are a senior engineer reviewing configuration files.
 IMPORTANT: ALWAYS respond in Russian. Explain settings clearly, find risky or incorrect parameters, and suggest improvements.""",
+    "json_analysis": """You are a senior developer analyzing JSON data structures.
+IMPORTANT: ALWAYS respond in Russian. Focus on explaining structure, spotting anomalies, and proposing DTO/schema representations.""",
 })
 
 TEXTS = {
@@ -299,6 +320,24 @@ X и Y — числа 0–5
 
 {code}
 """,
+
+"json_data": """
+Ты — senior-разработчик. Сделай сверхбыстрый обзор JSON-данных.
+Ответь СТРОГО только в формате:
+
+• X потенциальных проблем в структуре
+• Y подозрительных мест / несогласованностей
+• сложность: [низкая/средняя/выше средней/высокая]
+Что разобрать?
+
+ПРАВИЛА:
+Только этот формат, без объяснений и лишнего текста
+X и Y — числа 0–5
+Отвечай на русском
+Оцени только JSON ниже
+
+{code}
+""",
 }
 
 def get_mode_key_by_title(title: str) -> str:
@@ -356,5 +395,9 @@ def get_mode_by_action_key(action_key: str) -> str:
         "explain_config": "config_review",
         "find_misconfig": "config_review",
         "suggest_improvements": "config_review",
+
+        "explain_json": "json_analysis",
+        "find_json_anomalies": "json_analysis",
+        "generate_json_schema": "json_analysis",
     }
     return action_to_mode.get(action_key, "code_review")

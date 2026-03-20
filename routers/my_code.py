@@ -11,9 +11,11 @@ from routers.ui_flow_helpers import (
     deactivate_previous_response_markup
 )
 from routers.feedback_support import cleanup_feedback_before_new_action
+from services.content_detector import ContentDetector
 
 
 router = Router()
+content_detector = ContentDetector()
 
 
 @router.callback_query(F.data == "my_code")
@@ -92,7 +94,18 @@ async def switch_file_from_archive(
         await c.answer("Контекст не найден", show_alert=True)
         return
 
-    selected_language = context_manager._detect_language(selected_code)
+    detection = content_detector.detect(
+        selected_code,
+        filename=selected_name,
+    )
+
+    selected_language = (
+        detection.language_hint
+        or context_manager._detect_language(selected_code)
+        or "text"
+    )
+
+    prev_metadata = current_context.metadata or {}
 
     await context_manager.save_context(
         user_id=c.from_user.id,
@@ -101,8 +114,11 @@ async def switch_file_from_archive(
         language=selected_language,
         is_from_file=True,
         metadata={
-            **(current_context.metadata or {}),
+            **prev_metadata,
             "source_file": selected_name,
+            "detected_kind": detection.kind,
+            "detected_confidence": detection.confidence,
+            "detected_reasons": detection.reasons,
         },
     )
 
@@ -139,6 +155,7 @@ async def switch_file_from_archive(
     await state.update_data(
         my_code_msg_id=target_message_id,
         active_file_name=selected_name,
+        detected_kind=detection.kind,
     )
     await c.answer(f"Выбран файл: {selected_name}")
 

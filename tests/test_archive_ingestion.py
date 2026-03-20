@@ -7,9 +7,6 @@ class FakeCodeProcessor:
     def __init__(self, summary_map=None):
         self.summary_map = summary_map or {}
 
-    def looks_like_code(self, text: str) -> bool:
-        return "def " in text or "print(" in text or "class " in text
-
     async def quick_summary(self, code: str, language: str):
         result = self.summary_map.get(code)
         if result is not None:
