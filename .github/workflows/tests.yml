@@ -2,30 +2,32 @@ name: Python Tests
 
 on:
   push:
-    # Запускать тесты при пуше в ЛЮБУЮ ветку
     branches:
-      - '**' 
+      - '**'
   pull_request:
-    # Запускать тесты при попытке слияния в любую ветку версий
     branches:
-      - 'v*'      # Например, v1.0, v2.0
-      - 'main'
+      - main
+      - 'v*'
+  workflow_dispatch:
 
 jobs:
   test:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+          cache: "pip"
 
       - name: Install dependencies
         run: |
-          pip install -r requirements.txt
-          pip install pytest pytest-asyncio pytest-mock
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
 
-      - name: Run 100 tests
+      - name: Run tests
         run: pytest -v
