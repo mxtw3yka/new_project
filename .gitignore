@@ -48,3 +48,6 @@ bot/
 
 config/
 
+.coverage
+htmlcov/
+coverage.xml

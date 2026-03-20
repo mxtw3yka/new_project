@@ -41,7 +41,7 @@ class BotConfig:
         redis_host = os.getenv('REDIS_HOST', 'localhost')
         redis_port = int(os.getenv('REDIS_PORT', 6379))
         redis_db = int(os.getenv('REDIS_DB', 0))
-        redis_password = os.getenv('REDIS_PASSWORD', 735812)
+        redis_password = os.getenv('REDIS_PASSWORD')
         return cls(
             token=token,
             admin_ids=admin_ids,
@@ -56,10 +56,7 @@ class BotConfig:
             cache_ttl=int(os.getenv('CACHE_TTL', 86400)),
             cache_prefix=os.getenv('CACHE_PREFIX', 'llm_cache'),
             llm_timeout=int(os.getenv('LLM_TIMEOUT', '300')),
-            proxy_url = os.getenv(
-                    'PROXY_URL',
-                    'http://jH4Ld4:eL6kom@200.71.126.196:9761'
-                )
+            proxy_url = os.getenv('PROXY_URL')
         )
 
 try:
