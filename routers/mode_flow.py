@@ -5,11 +5,23 @@ import prompts
 from keyboard import cancel_inline_kb, quick_actions_keyboard
 from routers.ui_flow_helpers import deactivate_previous_response_markup
 from context.context_manager import ContextManager
+from routers.feedback_support import cleanup_feedback_before_new_action
+
+
 router = Router()
 
 
 @router.callback_query(F.data.startswith("mode:"))
 async def process_mode_selection(c: types.CallbackQuery, state: FSMContext, bot: Bot, context_manager: ContextManager):
+    
+    data = await state.get_data()
+    await cleanup_feedback_before_new_action(
+        bot,
+        c.from_user.id,
+        state,
+        preserve_ids={data.get("main_menu_msg_id"), c.message.message_id},
+    )
+    
     _, mode_key = c.data.split(":", 1)
     mode_key = mode_key.strip()
 

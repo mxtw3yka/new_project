@@ -10,6 +10,8 @@ from routers.ui_flow_helpers import (
     build_my_code_text,
     deactivate_previous_response_markup
 )
+from routers.feedback_support import cleanup_feedback_before_new_action
+
 
 router = Router()
 
@@ -19,6 +21,7 @@ async def show_my_code(
     c: types.CallbackQuery,
     state: FSMContext,
     context_manager,
+    bot: Bot
 ):
     context = await context_manager.get_context(c.from_user.id)
     if not context or not context.code:
@@ -26,6 +29,12 @@ async def show_my_code(
         return
 
     data = await state.get_data()
+    await cleanup_feedback_before_new_action(
+        bot,
+        c.from_user.id,
+        state,
+        preserve_ids={data.get("main_menu_msg_id"), c.message.message_id},
+    )
     archive_files = data.get("archive_file")
     archive_name = data.get("archive_name")
     text = build_my_code_text(context, archive_name)
@@ -141,6 +150,12 @@ async def clear_code_cb(
     bot: Bot,
 ):
     data = await state.get_data()
+    await cleanup_feedback_before_new_action(
+        bot,
+        c.from_user.id,
+        state,
+        preserve_ids={data.get("main_menu_msg_id"), c.message.message_id},
+    )
     analysis_msg_id = data.get("analysis_msg_id")
     last_download_message_id = data.get("last_download_message_id")
 

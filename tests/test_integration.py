@@ -16,7 +16,7 @@ class TestBotIntegration:
         message.from_user.first_name = "Test"
         message.from_user.last_name = None
         message.text = "/start"
-
+        bot = AsyncMock()
         storage = MemoryStorage()
         state = FSMContext(storage=storage, key="123")
 
@@ -25,7 +25,7 @@ class TestBotIntegration:
 
         with patch("routers.start_menu.main_logger"), \
              patch("routers.start_menu.request_logger"):
-            await cmd_start(message, state, context_manager=mock_context_manager)
+            await cmd_start(message, state, context_manager=mock_context_manager, bot=bot)
 
         current_state = await state.get_state()
         assert current_state == "UserState:waiting_for_code"

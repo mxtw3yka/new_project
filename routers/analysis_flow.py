@@ -16,6 +16,7 @@ import uuid
 from routers.analysis_helper import should_offer_full_response_download, escape_markdown_text, extract_pure_code_from_response, get_extension_by_language, build_response_preview
 from utils.download import store_full_response_download, build_full_response_download_kb, handle_full_response_download_callback
 from prompts import MODE_HEADERS, FOLLOWUP_HEADERS
+from routers.feedback_support import cleanup_feedback_before_new_action
 router = Router()
 
 @router.message(StateFilter(UserState.waiting_for_code), F.text, ~F.text.startswith("/"))
@@ -25,7 +26,12 @@ async def handle_code_and_summary(
     code_processor: CodeProcessor,
     context_manager: ContextManager,
     bot: Bot
-):
+):  
+    await cleanup_feedback_before_new_action(
+        bot,
+        message.from_user.id,
+        state,
+    )
     analysis_service = AnalysisService(code_processor, context_manager)
     user_text = message.text
     user_id = message.from_user.id
@@ -85,7 +91,13 @@ async def process_analysis_selection(
 ):
     _, mode_key = c.data.split(":", 1)
     mode_key = mode_key.strip()
-
+    data = await state.get_data()
+    await cleanup_feedback_before_new_action(
+    bot,
+    c.from_user.id,
+    state,
+    preserve_ids={data.get("main_menu_msg_id"), c.message.message_id},
+)
     if mode_key == "back_main":
         await c.answer()
         data = await state.get_data()
@@ -200,6 +212,13 @@ async def process_quick_action(
     message_splitter: MessageSplitter,
     bot: Bot
 ):  
+    data = await state.get_data()
+    await cleanup_feedback_before_new_action(
+        bot,
+        c.from_user.id,
+        state,
+        preserve_ids={data.get("main_menu_msg_id"), c.message.message_id},
+    )
     user_id = c.from_user.id
     analysis_service = AnalysisService(code_processor, context_manager)
     _, action_key = c.data.split(":", 1)
@@ -228,13 +247,13 @@ async def process_quick_action(
         else:
             await status.edit_text('Неизвестная ошибка')
             return
-
+        
+    context = await context_manager.get_context(user_id)
     safe_mode = result['mode_title'].replace('*', '').replace('_', '')
     safe_action = result['button_text'].replace('*', '').replace('_', '')
 
     if should_offer_full_response_download(result['mode_key'], action_key, result["button_text"]):
         pure_language, pure_code = extract_pure_code_from_response(result['message'])
-
         if pure_code is not None:
             ext = get_extension_by_language(pure_language or result['language'])
             filename = f"{action_key}_response.{ext}"
@@ -288,9 +307,15 @@ async def process_quick_action(
         await state.update_data(
             last_preview_message_id=status.message_id,
             active_response_id=download_id,
+            last_mode_key=result["mode_key"],
+            last_action_key=action_key,
+            last_button_text=result["button_text"],
+            last_content_kind=(context.metadata or {}).get("detected_kind"),
+            last_is_download_preview=True,
+            feedback_query_preview=(context.code or "")[:500],
         )
 
-        actions_kb = quick_actions_keyboard(result['mode_title'])
+        actions_kb = quick_actions_keyboard(result['mode_key'])
         mode_key = result["mode_key"]
         text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
         quick_msg = await c.message.answer(
@@ -348,13 +373,20 @@ async def process_quick_action(
             pass
     mode_key = result["mode_key"]
     text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
-    actions_kb = quick_actions_keyboard(result['mode_title'])
+    actions_kb = quick_actions_keyboard(result['mode_key'])
     quick_msg = await c.message.answer(
         text,
         reply_markup=actions_kb,
         parse_mode="Markdown"
     )
-    await state.update_data(quick_action_msg_id=quick_msg.message_id)
+    await state.update_data(
+        last_mode_key=result["mode_key"],
+        last_action_key=action_key,
+        last_button_text=result["button_text"],
+        last_content_kind=(context.metadata or {}).get("detected_kind"),
+        last_is_download_preview=False,
+        feedback_query_preview=(context.code or "")[:500],
+        quick_action_msg_id=quick_msg.message_id,)
 
 @router.callback_query(F.data.startswith("download_full_response:"))
 async def download_full_response_handler(c: types.CallbackQuery, state: FSMContext):
