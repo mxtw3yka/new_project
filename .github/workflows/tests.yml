@@ -30,4 +30,19 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run tests
+        env:
+          BOT_TOKEN: test_bot_token
+          API_TOKEN: test_api_key
+          ADMIN_IDS: ""
+          REDIS_HOST: localhost
+          REDIS_PORT: "6379"
+          REDIS_DB: "0"
+          REDIS_PASSWORD: ""
+          LOGGING_LEVEL: INFO
+          MAX_MESSAGE_LEN: "4000"
+          MIN_MESSAGE_LEN: "20"
+          CACHE_TTL: "86400"
+          CACHE_PREFIX: llm_cache
+          LLM_TIMEOUT: "300"
+          PROXY_URL: ""
         run: pytest -v
