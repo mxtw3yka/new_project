@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Optional, Literal
+from typing import Any, Literal, Optional
 import json
 import re
 
@@ -12,7 +12,6 @@ ContentKind = Literal[
     "log",
     "diff",
     "plain_text",
-    "mixed",
     "unknown",
 ]
 
@@ -24,6 +23,7 @@ class DetectionResult:
     language_hint: Optional[str] = None
     is_looks_like_code: bool = False
     reasons: list[str] = field(default_factory=list)
+    scores: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -31,8 +31,17 @@ class SignalScore:
     score: int
     reasons: list[str] = field(default_factory=list)
 
+    def add(self, points: int, reason: str) -> None:
+        if points:
+            self.score += points
+            self.reasons.append(reason)
+
 
 class ContentDetector:
+    MAX_DETECT_CHARS = 20_000
+    MAX_DETECT_LINES = 120
+    MAX_JSON_PARSE_CHARS = 12_000
+
     _THRESHOLDS = {
         "diff": 5,
         "log": 5,
@@ -76,6 +85,24 @@ class ContentDetector:
         ".html": "html",
         ".xml": "xml",
         ".md": "markdown",
+    }
+
+    _MIME_LANGUAGE_HINTS = {
+        "application/json": "json",
+        "text/x-python": "python",
+        "application/x-python-code": "python",
+        "text/javascript": "javascript",
+        "application/javascript": "javascript",
+        "text/typescript": "typescript",
+        "application/typescript": "typescript",
+        "text/x-diff": "diff",
+        "application/x-patch": "diff",
+        "text/x-log": "log",
+        "application/xml": "xml",
+        "text/xml": "xml",
+        "text/yaml": "yaml",
+        "application/yaml": "yaml",
+        "text/x-shellscript": "bash",
     }
 
     _CONFIG_JSON_NAMES = {
@@ -135,7 +162,8 @@ class ContentDetector:
         filename: str | None = None,
         mime_type: str | None = None,
     ) -> DetectionResult:
-        normalized = (text or "").strip()
+        raw = text or ""
+        normalized = raw.strip()
         if not normalized:
             return DetectionResult(
                 kind="empty",
@@ -143,16 +171,35 @@ class ContentDetector:
                 language_hint=None,
                 is_looks_like_code=False,
                 reasons=["empty"],
+                scores={},
+            )
+
+        limited = self._limit_text(normalized)
+        language_hint = self._detect_language_hint(limited, filename, mime_type)
+
+        unknown_signal = self._score_unknown(limited, filename, mime_type)
+        if unknown_signal.score >= 5:
+            return DetectionResult(
+                kind="unknown",
+                confidence=0.9,
+                language_hint=language_hint,
+                is_looks_like_code=False,
+                reasons=unknown_signal.reasons or ["unknown_like"],
+                scores={"unknown": unknown_signal.score},
             )
 
         scores: dict[str, SignalScore] = {
-            "diff": self._score_diff(normalized, filename),
-            "log": self._score_log(normalized, filename),
-            "json_data": self._score_json_data(normalized, filename),
-            "config": self._score_config(normalized, filename),
-            "code": self._score_code(normalized, filename),
+            "diff": self._score_diff(limited, filename),
+            "log": self._score_log(limited, filename),
+            "json_data": self._score_json_data(limited, filename),
+            "config": self._score_config(limited, filename),
+            "code": self._score_code(limited, filename),
         }
 
+        self._apply_mime_boosts(scores, mime_type)
+        self._resolve_json_family(limited, filename, scores)
+
+        score_map = {kind: signal.score for kind, signal in scores.items()}
         candidates = [
             (kind, signal)
             for kind, signal in scores.items()
@@ -163,9 +210,10 @@ class ContentDetector:
             return DetectionResult(
                 kind="plain_text",
                 confidence=0.72,
-                language_hint=self._detect_language_hint(normalized, filename),
+                language_hint=language_hint,
                 is_looks_like_code=False,
                 reasons=["fallback_plain_text"],
+                scores=score_map,
             )
 
         candidates.sort(
@@ -178,17 +226,151 @@ class ContentDetector:
         return DetectionResult(
             kind=best_kind,
             confidence=self._confidence_from_score(best_signal.score, second_score),
-            language_hint=self._detect_language_hint(normalized, filename),
+            language_hint=language_hint,
             is_looks_like_code=(best_kind == "code"),
             reasons=best_signal.reasons or [f"{best_kind}_like"],
+            scores=score_map,
         )
+
+    def _limit_text(self, text: str) -> str:
+        if len(text) <= self.MAX_DETECT_CHARS:
+            return text
+        lines = text.splitlines()[: self.MAX_DETECT_LINES]
+        clipped = "\n".join(lines)
+        return clipped[: self.MAX_DETECT_CHARS]
+
+    def _normalize_filename(self, filename: str | None) -> str:
+        lower_name = (filename or "").lower()
+        return lower_name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+
+    def _normalize_mime_type(self, mime_type: str | None) -> str:
+        return (mime_type or "").split(";", 1)[0].strip().lower()
+
+    def _score_unknown(
+        self,
+        text: str,
+        filename: str | None = None,
+        mime_type: str | None = None,
+    ) -> SignalScore:
+        sample = text[: self.MAX_DETECT_CHARS]
+        score = 0
+        reasons: list[str] = []
+
+        if "\x00" in sample:
+            score += 8
+            reasons.append("null_byte")
+
+        if not sample:
+            return SignalScore(score=score, reasons=reasons)
+
+        non_printable = sum(
+            1 for ch in sample if not (ch.isprintable() or ch in "\n\r\t")
+        )
+        non_printable_ratio = non_printable / len(sample)
+        if non_printable_ratio >= 0.12:
+            score += 6
+            reasons.append("non_printable_ratio_high")
+
+        if len(sample) >= 512:
+            whitespace_ratio = sum(1 for ch in sample if ch.isspace()) / len(sample)
+            alnum_ratio = sum(1 for ch in sample if ch.isalnum()) / len(sample)
+            if whitespace_ratio < 0.01 and alnum_ratio < 0.35 and "\n" not in sample:
+                score += 5
+                reasons.append("dense_noise_blob")
+
+        mime = self._normalize_mime_type(mime_type)
+        if mime.startswith("application/octet-stream"):
+            score += 3
+            reasons.append("mime_octet_stream")
+
+        return SignalScore(score=score, reasons=reasons)
+
+    def _apply_mime_boosts(
+        self,
+        scores: dict[str, SignalScore],
+        mime_type: str | None,
+    ) -> None:
+        mime = self._normalize_mime_type(mime_type)
+        if not mime:
+            return
+
+        if mime in {"text/x-diff", "application/x-patch"}:
+            scores["diff"].add(4, "mime_diff")
+        elif mime in {"text/x-log", "application/x-log"}:
+            scores["log"].add(3, "mime_log")
+        elif mime == "application/json":
+            scores["json_data"].add(2, "mime_json")
+            scores["config"].add(1, "mime_json")
+        elif mime in {
+            "text/x-python",
+            "application/x-python-code",
+            "text/javascript",
+            "application/javascript",
+            "text/typescript",
+            "application/typescript",
+            "text/x-shellscript",
+        }:
+            scores["code"].add(2, "mime_code")
+
+    def _try_parse_json(self, text: str) -> Any | None:
+        normalized = (text or "").strip()
+        if not normalized:
+            return None
+        if len(normalized) > self.MAX_JSON_PARSE_CHARS:
+            return None
+        if not (normalized.startswith("{") or normalized.startswith("[")):
+            return None
+        try:
+            return json.loads(normalized)
+        except Exception:
+            return None
+
+    def _resolve_json_family(
+        self,
+        text: str,
+        filename: str | None,
+        scores: dict[str, SignalScore],
+    ) -> None:
+        parsed = self._try_parse_json(text)
+        if parsed is None:
+            return
+
+        config_signal = scores["config"]
+        json_signal = scores["json_data"]
+        base_name = self._normalize_filename(filename)
+
+        if isinstance(parsed, list):
+            json_signal.add(2, "json_family_array_prefer_data")
+            return
+
+        if not isinstance(parsed, dict):
+            return
+
+        keys = {str(k).lower() for k in parsed.keys()}
+        data_key_hits = len(keys & self._DATA_KEYS)
+        config_key_hits = len(keys & self._CONFIG_KEYS)
+        has_list_value = any(isinstance(v, list) for v in parsed.values())
+        has_dict_value = any(isinstance(v, dict) for v in parsed.values())
+
+        if base_name in self._CONFIG_JSON_NAMES:
+            config_signal.add(2, "json_family_filename_config")
+            return
+
+        if data_key_hits >= 1 and (has_list_value or has_dict_value):
+            json_signal.add(2, "json_family_data_prefer")
+            return
+
+        if data_key_hits > config_key_hits:
+            json_signal.add(1, "json_family_data_keys_prefer")
+        elif config_key_hits > data_key_hits:
+            config_signal.add(1, "json_family_config_keys_prefer")
 
     def _score_diff(self, text: str, filename: str | None = None) -> SignalScore:
         lines = (text or "").splitlines()
         if not lines:
             return SignalScore(score=0, reasons=[])
 
-        head = lines[:120]
+        head = lines[: self.MAX_DETECT_LINES]
         score = 0
         reasons: list[str] = []
 
@@ -308,6 +490,9 @@ class ContentDetector:
         if py_frame_hits >= 2:
             score += 3
             reasons.append("python_frames>=2")
+        elif py_frame_hits == 1:
+            score += 1
+            reasons.append("python_frame=1")
 
         if ts_hits >= 1 and level_hits >= 1:
             score += 2
@@ -316,23 +501,15 @@ class ContentDetector:
         return SignalScore(score=score, reasons=reasons)
 
     def _score_json_data(self, text: str, filename: str | None = None) -> SignalScore:
-        normalized = (text or "").strip()
-        if not normalized:
-            return SignalScore(score=0, reasons=[])
-
-        if not (normalized.startswith("{") or normalized.startswith("[")):
-            return SignalScore(score=0, reasons=[])
-
-        try:
-            parsed = json.loads(normalized)
-        except Exception:
+        parsed = self._try_parse_json(text)
+        if parsed is None:
             return SignalScore(score=0, reasons=[])
 
         score = 0
         reasons: list[str] = []
 
         lower_name = (filename or "").lower()
-        base_name = lower_name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        base_name = self._normalize_filename(filename)
 
         if lower_name.endswith(".json"):
             score += 1
@@ -396,7 +573,7 @@ class ContentDetector:
         reasons: list[str] = []
 
         lower_name = (filename or "").lower()
-        base_name = lower_name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        base_name = self._normalize_filename(filename)
 
         if base_name == ".env" or base_name.startswith(".env.") or lower_name.endswith(
             (".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf")
@@ -430,7 +607,7 @@ class ContentDetector:
             reasons.append("config_json_keys>=2")
 
         yaml_hits = sum(
-            1 for line in head if re.match(r"^[A-Za-z0-9_.-]+\s*:\s*.+$", line)
+            1 for line in head if re.match(r"^\s*[A-Za-z0-9_.-]+\s*:\s*.*$", line)
         )
         if yaml_hits >= 2:
             score += 2
@@ -519,194 +696,195 @@ class ContentDetector:
             ".kt",
             ".swift",
             ".sh",
+            ".sql",
+            ".html",
+            ".xml",
         )
         if lower_name.endswith(filename_bonus_exts):
-            score += 3
+            score += 2
             reasons.append("filename_code")
 
-        fenced_match = re.search(r"```(\w+)?\n(.+?)\n```", normalized, re.DOTALL)
+        fenced_match = re.search(r"```(\w+)?\n([\s\S]+?)\n```", normalized)
         if fenced_match:
+            fenced_lang = (fenced_match.group(1) or "").lower()
+            fenced_body = fenced_match.group(2)
+            if fenced_lang in {
+                "python",
+                "py",
+                "js",
+                "javascript",
+                "ts",
+                "typescript",
+                "java",
+                "go",
+                "rust",
+                "cpp",
+                "c",
+                "php",
+                "ruby",
+                "sql",
+                "bash",
+                "sh",
+            }:
+                score += 4
+                reasons.append("markdown_fenced_code")
+            if any(
+                token in fenced_body
+                for token in ("def ", "class ", "return ", "import ", "function ", "{")
+            ):
+                score += 2
+                reasons.append("fenced_code_body")
+
+        code_markers = (
+            "def ",
+            "class ",
+            "return ",
+            "import ",
+            "from ",
+            "function ",
+            "console.log",
+            "public ",
+            "private ",
+            "#include",
+            "using namespace",
+            "SELECT ",
+            "INSERT INTO ",
+            "UPDATE ",
+            "DELETE FROM ",
+            "fn ",
+            "let ",
+            "const ",
+            "var ",
+            "if (",
+            "for (",
+            "while (",
+            "=>",
+            "std::",
+            "print(",
+        )
+        marker_hits = sum(1 for line in head if any(token in line for token in code_markers))
+        if marker_hits >= 2:
             score += 4
-            reasons.append("fenced_code_block")
-            if fenced_match.group(1):
-                reasons.append(f"fenced_lang:{fenced_match.group(1).lower()}")
-
-        strong_patterns = [
-            r"^\s*def\s+\w+\s*\(",
-            r"^\s*class\s+\w+",
-            r"^\s*function\s+\w+\s*\(",
-            r"^\s*public\s+class\s+\w+",
-            r"^\s*import\s+\w+",
-            r"^\s*from\s+[\w.]+\s+import\s+",
-            r"^\s*if\s+.+:\s*$",
-            r"^\s*for\s+.+:\s*$",
-            r"^\s*while\s+.+:\s*$",
-            r"^\s*try:\s*$",
-        ]
-        strong_hits = sum(
-            1
-            for line in head
-            if any(re.search(pattern, line) for pattern in strong_patterns)
-        )
-        if strong_hits >= 2:
-            score += 4
-            reasons.append("strong_patterns>=2")
-        elif strong_hits == 1:
-            score += 3
-            reasons.append("strong_pattern=1")
-
-        keyword_re = re.compile(
-            r"\b(def|class|return|import|from|if|else|elif|for|while|try|except|catch|await|async|function|const|let|var|public|private|void|print|cout)\b"
-        )
-        keyword_hits = sum(1 for line in head if keyword_re.search(line))
-        if keyword_hits >= 3:
-            score += 3
-            reasons.append("keywords>=3")
-        elif keyword_hits >= 1:
-            score += 1
-            reasons.append("keywords>=1")
-
-        assignment_hits = sum(1 for line in head if re.search(r"(:=|=>|->|=)", line))
-        call_hits = sum(1 for line in head if re.search(r"\w+\s*\(.*\)", line))
-        block_hits = sum(
-            1 for line in head if any(ch in line for ch in ("{", "}", "[", "]", ";"))
-        )
-
-        if assignment_hits >= 1:
+            reasons.append("code_markers>=2")
+        elif marker_hits == 1:
             score += 2
-            reasons.append("assignments")
-        if call_hits >= 1:
+            reasons.append("code_marker=1")
+
+        indent_lines = sum(1 for line in head if re.match(r"^\s{2,}\S+", line))
+        if indent_lines >= 2:
             score += 2
-            reasons.append("calls")
-        if block_hits >= 1:
-            score += 1
-            reasons.append("block_chars")
+            reasons.append("indented_blocks>=2")
 
-        indented_lines = sum(1 for line in head if line.startswith(("    ", "\t")))
-        if indented_lines >= 1:
+        brace_lines = sum(1 for line in head if "{" in line or "}" in line)
+        if brace_lines >= 2:
             score += 1
-            reasons.append("indentation")
+            reasons.append("braces>=2")
 
-        single_statement_patterns = [
-            r"^\s*print\s*\(.+\)\s*$",
-            r"^\s*(std::)?cout\s*<<.+;\s*$",
-            r"^\s*\w+\s*\(.+\)\s*;\s*$",
-            r"^\s*\w+\s*=\s*.+$",
-        ]
-        single_statement_hits = sum(
-            1
-            for line in head
-            if any(re.search(pattern, line) for pattern in single_statement_patterns)
+        semicolon_lines = sum(1 for line in head if line.rstrip().endswith(";"))
+        if semicolon_lines >= 2:
+            score += 1
+            reasons.append("semicolons>=2")
+
+        single_line_code_re = re.compile(
+            r"(^\s*(def|class|import|from)\s+)|"
+            r"(=>)|"
+            r"(std::)|"
+            r"(console\.log\()|"
+            r"(^\s*print\s*\()|"
+            r"(^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*[^=].+)|"
+            r"(SELECT\s+.+\s+FROM\s+)",
+            re.IGNORECASE,
         )
-        if single_statement_hits >= 1:
+        if len(lines) == 1 and single_line_code_re.search(lines[0]):
             score += 3
-            reasons.append("single_statement")
+            reasons.append("single_line_code")
 
-        if any(line.startswith("diff --git") for line in head):
+        if len(lines) == 1 and lower_name.endswith(filename_bonus_exts) and re.search(r"^[A-Za-z_][A-Za-z0-9_]*\s*\(.*\)$", lines[0]):
+            score += 2
+            reasons.append("single_line_call_with_code_filename")
+
+        diff_penalty = self._score_diff(normalized, filename).score
+        if diff_penalty >= self._THRESHOLDS["diff"]:
             score -= 4
-            reasons.append("diff_penalty_git")
-        if any(line.startswith("@@") for line in head):
-            score -= 3
-            reasons.append("diff_penalty_hunk")
-        if any(line.startswith("--- ") or line.startswith("+++ ") for line in head):
-            score -= 3
-            reasons.append("diff_penalty_old_new")
+            reasons.append("diff_penalty")
 
-        timestamp_re = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}")
-        level_re = re.compile(r"\b(INFO|ERROR|WARNING|WARN|DEBUG|CRITICAL)\b")
-        log_hits = sum(
-            1 for line in head if timestamp_re.search(line) or level_re.search(line)
-        )
-        if log_hits >= 3:
+        log_penalty = self._score_log(normalized, filename).score
+        if log_penalty >= self._THRESHOLDS["log"]:
             score -= 3
             reasons.append("log_penalty")
 
-        key_value_hits = sum(
-            1
-            for line in head
-            if re.match(r"^[A-Za-z0-9_.-]+\s*[:=]\s*.+$", line)
-        )
-        if key_value_hits >= 3 and strong_hits == 0 and single_statement_hits == 0:
-            score -= 2
+        config_penalty = self._score_config(normalized, filename).score
+        if config_penalty >= self._THRESHOLDS["config"] and (
+            lower_name.endswith((".env", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf"))
+            or normalized.count("=") >= 2
+        ):
+            score -= 3
             reasons.append("config_penalty")
 
-        dotenv_hits = sum(
+        prose_lines = sum(
             1
             for line in head
-            if re.match(r"^(export\s+)?[A-Z_][A-Z0-9_]*\s*=\s*.*$", line)
+            if re.search(r"[А-Яа-яA-Za-z]{4,}\s+[А-Яа-яA-Za-z]{4,}", line)
+            and not any(token in line for token in code_markers)
         )
-        if dotenv_hits >= 2 and strong_hits == 0:
-            score -= 4
-            reasons.append("dotenv_penalty_strong")
-        elif dotenv_hits >= 1 and strong_hits == 0:
-            score -= 2
-            reasons.append("dotenv_penalty")
-
-        prose_hits = sum(
-            1 for line in head if len(line.split()) >= 7 and not keyword_re.search(line)
-        )
-        if prose_hits >= 3 and strong_hits == 0 and single_statement_hits == 0:
+        if prose_lines >= 2 and marker_hits == 0:
             score -= 2
             reasons.append("prose_penalty")
 
         return SignalScore(score=score, reasons=reasons)
 
-    def _confidence_from_score(
+    def _detect_language_hint(
         self,
-        best_score: int,
-        second_score: int | None = None,
-    ) -> float:
-        base = 0.55
-        score_bonus = min(best_score * 0.04, 0.25)
-        margin_bonus = 0.0
-        if second_score is not None:
-            margin_bonus = min(max(best_score - second_score, 0) * 0.03, 0.15)
-        return round(min(base + score_bonus + margin_bonus, 0.95), 2)
+        text: str,
+        filename: str | None = None,
+        mime_type: str | None = None,
+    ) -> Optional[str]:
+        lower_name = (filename or "").lower()
+        for ext, lang in self._EXT_LANGUAGE_MAP.items():
+            if lower_name.endswith(ext):
+                return lang
 
-    def _detect_language_hint(self, text: str, filename: str | None = None) -> str | None:
-        if filename:
-            lower = filename.lower()
-            for ext, lang in self._EXT_LANGUAGE_MAP.items():
-                if lower.endswith(ext):
-                    return lang
+        mime = self._normalize_mime_type(mime_type)
+        if mime in self._MIME_LANGUAGE_HINTS:
+            return self._MIME_LANGUAGE_HINTS[mime]
 
-        fenced_lang = self._detect_fenced_language(text)
-        if fenced_lang:
-            return fenced_lang
+        lines = (text or "").splitlines()
+        head = "\n".join(lines[:40])
 
-        if re.search(r"^\s*def\s+\w+\s*\(", text, re.MULTILINE) or "import " in text:
+        fenced = re.search(r"```(\w+)", text)
+        if fenced:
+            fenced_lang = fenced.group(1).lower()
+            fenced_map = {
+                "py": "python",
+                "python": "python",
+                "js": "javascript",
+                "javascript": "javascript",
+                "ts": "typescript",
+                "typescript": "typescript",
+                "sh": "bash",
+                "bash": "bash",
+            }
+            if fenced_lang in fenced_map:
+                return fenced_map[fenced_lang]
+
+        if re.search(r"\bdef\s+\w+\(|\bimport\s+\w+|\bfrom\s+\w+\s+import\b", head):
             return "python"
-        if re.search(r"\b(const|let|var|function)\b", text):
+        if re.search(r"\bfunction\b|console\.log|=>", head):
             return "javascript"
-        if re.search(r"\binterface\b|\btype\b", text):
-            return "typescript"
-        if "std::cout" in text or "#include" in text:
+        if re.search(r"#include\s*<|std::", head):
             return "cpp"
-        if re.search(r"^[A-Za-z0-9_.-]+\s*:\s*.+$", text, re.MULTILINE):
-            return "yaml"
-        if text.strip().startswith("{") or text.strip().startswith("["):
-            try:
-                json.loads(text)
-                return "json"
-            except Exception:
-                pass
+        if re.search(r"^\s*SELECT\b|\bINSERT INTO\b|\bUPDATE\b|\bDELETE FROM\b", head, re.IGNORECASE):
+            return "sql"
+
         return None
 
-    def _detect_fenced_language(self, text: str) -> str | None:
-        match = re.search(r"```(\w+)\n", text)
-        if not match:
-            return None
-        lang = match.group(1).lower()
-        aliases = {
-            "py": "python",
-            "python": "python",
-            "js": "javascript",
-            "javascript": "javascript",
-            "ts": "typescript",
-            "typescript": "typescript",
-            "yml": "yaml",
-            "yaml": "yaml",
-            "sh": "bash",
-            "bash": "bash",
-        }
-        return aliases.get(lang, lang)
+    def _confidence_from_score(self, best_score: int, second_score: Optional[int]) -> float:
+        base = min(0.99, 0.58 + best_score * 0.05)
+        if second_score is None:
+            return round(base, 2)
+        gap = best_score - second_score
+        if gap >= 3:
+            base += 0.08
+        elif gap <= 1:
+            base -= 0.05
+        return round(max(0.5, min(0.99, base)), 2)

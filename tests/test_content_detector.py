@@ -15,6 +15,7 @@ def test_detect_empty(detector):
     assert result.confidence == 1.0
     assert result.is_looks_like_code is False
     assert "empty" in result.reasons
+    assert result.scores == {}
 
 
 def test_detect_plain_text(detector):
@@ -24,6 +25,7 @@ def test_detect_plain_text(detector):
 
     assert result.kind == "plain_text"
     assert result.is_looks_like_code is False
+    assert result.scores["code"] < 4
 
 
 def test_detect_python_code(detector):
@@ -34,12 +36,11 @@ def test_detect_python_code(detector):
     assert result.kind == "code"
     assert result.is_looks_like_code is True
     assert result.language_hint == "python"
+    assert result.scores["code"] >= 4
 
 
 def test_detect_single_statement_python_code(detector):
-    text = "print('hello world')"
-
-    result = detector.detect(text, filename="main.py")
+    result = detector.detect("print('hello world')", filename="main.py")
 
     assert result.kind == "code"
     assert result.is_looks_like_code is True
@@ -47,9 +48,7 @@ def test_detect_single_statement_python_code(detector):
 
 
 def test_detect_single_statement_cpp_code(detector):
-    text = 'std::cout << "hello world";'
-
-    result = detector.detect(text, filename="main.cpp")
+    result = detector.detect('std::cout << "hello world";', filename="main.cpp")
 
     assert result.kind == "code"
     assert result.is_looks_like_code is True
@@ -64,6 +63,7 @@ def test_detect_json_config(detector):
     assert result.kind == "config"
     assert result.is_looks_like_code is False
     assert result.language_hint == "json"
+    assert result.scores["config"] >= result.scores["json_data"]
 
 
 def test_detect_log(detector):
@@ -118,6 +118,7 @@ def test_plain_text_with_info_words_not_misclassified_as_log(detector):
 
     assert result.kind == "plain_text"
 
+
 def test_diff_plus_minus_not_confused_with_plain_plus_minus(detector):
     text = "+ плюс один\n- минус один\nобычный текст"
 
@@ -127,9 +128,7 @@ def test_diff_plus_minus_not_confused_with_plain_plus_minus(detector):
 
 
 def test_code_not_confused_with_config(detector):
-    text = "x = 5 + 3"
-
-    result = detector.detect(text, filename="main.py")
+    result = detector.detect("x = 5 + 3", filename="main.py")
 
     assert result.kind == "code"
 
@@ -221,11 +220,7 @@ def test_plain_python_filename_without_code_not_misclassified(detector):
 
 
 def test_config_not_confused_with_code_when_contains_equals(detector):
-    text = (
-        "HOST=localhost\n"
-        "PORT=5432\n"
-        "DEBUG=false\n"
-    )
+    text = "HOST=localhost\nPORT=5432\nDEBUG=false\n"
 
     result = detector.detect(text, filename=".env.local")
 
@@ -243,6 +238,7 @@ def test_log_words_without_structure_not_misclassified_even_with_filename(detect
 
     assert result.kind == "plain_text"
     assert result.is_looks_like_code is False
+
 
 def test_detect_json_payload_as_json_data(detector):
     text = """
@@ -368,3 +364,74 @@ def test_detect_non_json_text_not_classified_as_json_data(detector):
     result = detector.detect(text, filename="broken.json")
 
     assert result.kind != "json_data"
+
+
+def test_mime_type_boosts_diff_without_filename(detector):
+    text = "@@ -1 +1 @@\n-print('old')\n+print('new')\n"
+
+    result = detector.detect(text, mime_type="text/x-diff")
+
+    assert result.kind == "diff"
+    assert "mime_diff" in result.reasons
+
+
+def test_mime_type_boosts_json_without_filename(detector):
+    text = '{"items": [{"id": 1}], "meta": {"page": 1}}'
+
+    result = detector.detect(text, mime_type="application/json")
+
+    assert result.kind == "json_data"
+    assert result.language_hint == "json"
+    assert result.scores["json_data"] >= 4
+
+
+def test_mime_type_boosts_code_without_filename(detector):
+    text = "print('hi from ci')"
+
+    result = detector.detect(text, mime_type="text/x-python")
+
+    assert result.kind == "code"
+    assert result.language_hint == "python"
+
+
+def test_null_bytes_are_detected_as_unknown(detector):
+    text = "\x00\x00\x00garbage\x00payload"
+
+    result = detector.detect(text, filename="blob.bin")
+
+    assert result.kind == "unknown"
+    assert result.is_looks_like_code is False
+    assert "null_byte" in result.reasons
+
+
+def test_high_non_printable_ratio_is_unknown(detector):
+    text = "".join(chr(i) for i in [1, 2, 3, 4, 5, 6, 7, 8]) + "abc"
+
+    result = detector.detect(text)
+
+    assert result.kind == "unknown"
+    assert "non_printable_ratio_high" in result.reasons
+
+
+def test_plain_text_not_upgraded_to_unknown(detector):
+    text = "Это нормальный человеческий текст, даже если он длиннее и содержит обычные пробелы."
+
+    result = detector.detect(text)
+
+    assert result.kind == "plain_text"
+
+
+def test_detector_returns_scores_map(detector):
+    text = "def add(x, y):\n    return x + y\n"
+
+    result = detector.detect(text, filename="math.py")
+
+    assert isinstance(result.scores, dict)
+    assert set(result.scores) == {"diff", "log", "json_data", "config", "code"}
+    assert result.scores["code"] == max(result.scores.values())
+
+
+def test_unknown_and_mixed_are_not_exposed_as_runtime_contract(detector):
+    result = detector.detect("just plain text")
+
+    assert result.kind != "mixed"

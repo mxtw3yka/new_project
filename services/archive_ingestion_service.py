@@ -141,7 +141,7 @@ class ArchiveIngestionService:
                 }
                 continue
 
-            if detection.kind == 'plain_text':
+            if detection.kind in {'plain_text', 'unknown'}:
                 summaries[name] = {
                     'summary': 'Это не похоже на технический контент.',
                     'language': None,

@@ -34,7 +34,7 @@ class AnalysisService:
                 'message': 'Контент слишком короткий для анализа'
             }
 
-        if detection.kind == 'plain_text':
+        if detection.kind in {'plain_text', 'unknown'}:
             return {
                 'ok': False,
                 'kind': 'not_code',
