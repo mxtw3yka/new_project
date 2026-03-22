@@ -191,7 +191,6 @@ async def test_switch_file_from_archive_updates_detection_metadata(monkeypatch):
 
     assert state.data["my_code_msg_id"] == 777
     assert state.data["active_file_name"] == "config.json"
-    # Если ты сохраняешь detected_kind в state — оставь этот assert.
     assert state.data["detected_kind"] == "config"
 
     assert callback.answer_calls[-1] == {
@@ -245,8 +244,8 @@ async def test_switch_file_from_archive_uses_language_fallback_when_detector_has
         bot,
     )
 
-    assert context_manager.saved["language"] == "python-fallback"
-    assert context_manager.language_fallback_calls == ["def foo():\n    return 1\n"]
+    assert context_manager.saved["language"] == "Python"
+    assert context_manager.language_fallback_calls == []
 
     assert bot.edit_message_text_calls == [
         {

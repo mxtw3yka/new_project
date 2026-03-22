@@ -1,10 +1,26 @@
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from routers.start_menu import cmd_start
 from routers.analysis_flow import process_quick_action
+from states import UserState
+
+
+@asynccontextmanager
+async def noop_typing(*args, **kwargs):
+    yield
+
+
+def make_state(user_id: int = 123, chat_id: int = 123) -> FSMContext:
+    storage = MemoryStorage()
+    key = StorageKey(bot_id=1, chat_id=chat_id, user_id=user_id)
+    return FSMContext(storage=storage, key=key)
 
 
 class TestBotIntegration:
@@ -16,81 +32,94 @@ class TestBotIntegration:
         message.from_user.first_name = "Test"
         message.from_user.last_name = None
         message.text = "/start"
+
         bot = AsyncMock()
-        storage = MemoryStorage()
-        state = FSMContext(storage=storage, key="123")
+        state = make_state(user_id=123, chat_id=123)
 
         mock_context_manager = AsyncMock()
         mock_context_manager.get_context.return_value = None
 
         with patch("routers.start_menu.main_logger"), \
-             patch("routers.start_menu.request_logger"):
-            await cmd_start(message, state, context_manager=mock_context_manager, bot=bot)
+             patch("routers.start_menu.request_logger"), \
+             patch("routers.start_menu.cleanup_feedback_before_new_action", new_callable=AsyncMock):
+            await cmd_start(
+                message,
+                state,
+                context_manager=mock_context_manager,
+                bot=bot,
+            )
 
         current_state = await state.get_state()
-        assert current_state == "UserState:waiting_for_code"
-        message.answer.assert_called_once()
-
+        assert current_state == UserState.waiting_for_code.state
+        message.answer.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_quick_action_processing(self):
         callback = AsyncMock()
         callback.from_user.id = 123
         callback.data = "action:check_syntax"
+        callback.answer = AsyncMock()
+
         callback.message = AsyncMock()
-        callback.message.edit_text = AsyncMock()
-        callback.message.answer = AsyncMock()
         callback.message.chat.id = 456
 
-        storage = MemoryStorage()
-        state = FSMContext(storage=storage, key="123")
-        await state.update_data(selected_mode="Ревью Кода")
+        quick_msg = AsyncMock()
+        quick_msg.message_id = 333
+        callback.message.answer = AsyncMock(return_value=quick_msg)
 
-        mock_context = AsyncMock()
-        mock_context.code = "def test():\n    return 1\n"
-        mock_context.mode = "Ревью Кода"
-        mock_context.is_from_file = False
-        mock_context.language = "python"
-        mock_context.metadata = {}
+        bot = AsyncMock()
+        state = make_state(user_id=123, chat_id=456)
 
-        mock_context_manager = AsyncMock()
-        mock_context_manager.get_context.return_value = mock_context
+        message_splitter = MagicMock()
+        message_splitter.split_message.return_value = ["Синтаксис верный"]
 
-        mock_processor = AsyncMock()
-        mock_splitter = MagicMock()
-        mock_splitter.split_message.return_value = ["Синтаксис верный"]
+        rendered_msg = AsyncMock()
+        rendered_msg.message_id = 222
+        rendered_msg.edit_reply_markup = AsyncMock()
 
-        mock_service_result = {
-            "ok": True,
-            "kind": "action_ok",
-            "message": "Синтаксис верный",
-            "language": "python",
-            "mode_key": "code_review",
-            "mode_title": "Ревью Кода",
-            "button_text": "Проверить синтаксис",
-        }
+        status = AsyncMock()
+        status.message_id = 111
+        status.edit_text = AsyncMock(return_value=rendered_msg)
 
-        with patch("routers.analysis_flow.AnalysisService") as mock_service_cls, \
+        run_action_use_case = AsyncMock()
+        run_action_use_case.execute.return_value = SimpleNamespace(
+            kind="action_ok",
+            mode="code_review",
+            action_key="check_syntax",
+            detected_kind="code",
+            language="python",
+            response_text="Синтаксис верный",
+            error_message=None,
+            query_preview="def test():\n    return 1\n",
+        )
+
+        with patch("routers.analysis_flow.cleanup_feedback_before_new_action", new_callable=AsyncMock), \
              patch("routers.analysis_flow.deactivate_previous_response_markup", new_callable=AsyncMock), \
-             patch("routers.analysis_flow.start_callback_status", new_callable=AsyncMock) as mock_start_status, \
+             patch("routers.analysis_flow.start_callback_status", new_callable=AsyncMock, return_value=status), \
              patch("routers.analysis_flow.should_offer_full_response_download", return_value=False), \
-             patch("routers.analysis_flow.quick_actions_keyboard"):
-
-            status = AsyncMock()
-            status.message_id = 111
-            mock_start_status.return_value = status
-
-            mock_service = AsyncMock()
-            mock_service.run_action_on_saved_code.return_value = mock_service_result
-            mock_service_cls.return_value = mock_service
+             patch("routers.analysis_flow.quick_actions_keyboard", return_value=None), \
+             patch("routers.analysis_flow.feedback_kb", return_value=None), \
+             patch("routers.analysis_flow.ChatActionSender.typing", return_value=noop_typing()):
 
             await process_quick_action(
-                callback,
-                state,
-                mock_processor,
-                mock_context_manager,
-                mock_splitter,
-                callback.bot if hasattr(callback, "bot") else AsyncMock(),
+                c=callback,
+                state=state,
+                bot=bot,
+                run_action_use_case=run_action_use_case,
+                message_splitter=message_splitter,
             )
 
-        mock_service.run_action_on_saved_code.assert_awaited_once()
+        run_action_use_case.execute.assert_awaited_once()
+        cmd = run_action_use_case.execute.await_args.args[0]
+        assert cmd.user_id == 123
+        assert cmd.action_key == "check_syntax"
+
+        rendered_msg.edit_reply_markup.assert_awaited_once()
+        callback.message.answer.assert_awaited_once()
+
+        data = await state.get_data()
+        assert data["last_mode_key"] == "code_review"
+        assert data["last_action_key"] == "check_syntax"
+        assert data["last_content_kind"] == "code"
+        assert data["last_is_download_preview"] is False
+        assert data["quick_action_msg_id"] == 333

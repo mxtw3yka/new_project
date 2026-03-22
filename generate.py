@@ -12,7 +12,7 @@ client = AsyncOpenAI(
 )
 
 PRIMARY_MODEL = "arcee-ai/trinity-large-preview:free"
-FALLBACK_MODEL = None
+FALLBACK_MODEL = ""
 
 
 def _resolve_mode_key(mode: str | None) -> str | None:

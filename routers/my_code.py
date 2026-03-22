@@ -12,11 +12,12 @@ from routers.ui_flow_helpers import (
 )
 from routers.feedback_support import cleanup_feedback_before_new_action
 from services.content_detector import ContentDetector
+from services.language_detection_service import LanguageDetectionService
 
 
 router = Router()
 content_detector = ContentDetector()
-
+language_detection_service = LanguageDetectionService()
 
 @router.callback_query(F.data == "my_code")
 async def show_my_code(
@@ -101,7 +102,7 @@ async def switch_file_from_archive(
 
     selected_language = (
         detection.language_hint
-        or context_manager._detect_language(selected_code)
+        or language_detection_service.detect(selected_code, filename=selected_name)
         or "text"
     )
 

@@ -68,43 +68,64 @@
 
 ---
 
-## Сервисный слой
-### `AnalysisService`
-Сценарии:
-- `submit_text_code(...)`
-- `run_action_on_saved_code(...)`
+## Application layer
 
-Ответственность:
-- валидация текстового кода;
+### `SubmitTextUseCase`
+Сценарий:
+- приём текстового технического ввода;
+- валидация;
+- определение типа контента;
+- выбор режима;
+- сохранение контекста;
+- quick summary.
+
+### `RunActionUseCase`
+Сценарий:
+- запуск quick action по сохранённому контексту;
+- получение полного ответа от LLM;
+- возврат результата для transport-слоя.
+
+### `FileIngestionUseCase`
+Сценарий:
+- обработка одиночного файла;
+- decode bytes -> text через helper-service;
 - определение типа контента;
 - сохранение контекста;
-- запуск summary/action логики.
+- quick summary.
 
-### `FileIngestionService`
+### `ArchiveIngestionUseCase`
 Сценарий:
-- `process_single_file(...)`
-
-Ответственность:
-- проверка расширения;
-- decode `bytes -> text`;
-- валидация содержимого;
-- определение типа контента;
-- сохранение контекста;
-- summary по одиночному файлу.
-
-### `ArchiveIngestionService`
-Сценарий:
-- `process_archive(...)`
-
-Ответственность:
-- распаковка архива;
-- фильтрация подходящих файлов;
-- пропуск пустых / коротких / не-технических файлов;
+- обработка архива;
+- распаковка через helper-service;
+- фильтрация файлов;
 - summary по валидным файлам;
-- выбор первого валидного файла как активного;
+- выбор активного файла;
 - сохранение активного файла в контекст.
 
 ---
+
+## Helper services
+
+### `ContentDetector`
+Rule-based routing layer для определения типа контента.
+
+### `CodeProcessor`
+Инкапсулирует вызовы LLM и подготовку summary/full response.
+
+### `FileContentService`
+Отвечает за decode bytes -> text и фильтрацию неподходящего текстового контента.
+
+### `ArchiveExtractorService`
+Отвечает за распаковку zip/tar/rar и возврат текстовых файлов архива.
+
+### `LanguageDetectionService`
+Публичный сервис определения языка по filename/content.
+
+### `archive_policy`
+Единая точка для file/archive policy:
+- поддерживаемые расширения;
+- лимиты размера;
+- правила фильтрации.
 
 ## ContentDetector v2 final
 `ContentDetector` зафиксирован как **детерминированный rule-based routing layer**.

@@ -3,9 +3,7 @@ from aiogram import types, Router, F, Bot
 from aiogram.filters import StateFilter
 from states import UserState
 from aiogram.fsm.context import FSMContext
-from services.code_processor import CodeProcessor
 from context.context_manager import ContextManager
-from services.analysis_service import AnalysisService
 from utils.splitter import MessageSplitter
 from aiogram.utils.chat_action import ChatActionSender
 from utils.markdown import escape_markdown_outside_code_blocks
@@ -17,69 +15,89 @@ from routers.analysis_helper import should_offer_full_response_download, escape_
 from utils.download import store_full_response_download, build_full_response_download_kb, handle_full_response_download_callback
 from prompts import MODE_HEADERS, FOLLOWUP_HEADERS
 from routers.feedback_support import cleanup_feedback_before_new_action
+from application.usecase.text_submit_usecase import SubmitTextUseCase, SubmitTextCommand
+from application.usecase.run_action_use_case import RunActionCommand, RunActionUseCase
 router = Router()
 
 @router.message(StateFilter(UserState.waiting_for_code), F.text, ~F.text.startswith("/"))
 async def handle_code_and_summary(
     message: types.Message,
     state: FSMContext,
-    code_processor: CodeProcessor,
-    context_manager: ContextManager,
-    bot: Bot
-):  
+    bot: Bot,
+    submit_text_use_case: SubmitTextUseCase,
+):
     await cleanup_feedback_before_new_action(
         bot,
         message.from_user.id,
         state,
     )
-    analysis_service = AnalysisService(code_processor, context_manager)
-    user_text = message.text
-    user_id = message.from_user.id
+
+    user_text = message.text or ""
+    data = await state.get_data()
+    selected_mode = data.get("selected_mode")
+
+    cmd = SubmitTextCommand(
+        user_id=message.from_user.id,
+        text=user_text,
+        selected_mode=selected_mode,
+        
+    )
+
     waiting_msg = await message.answer("⏳ Анализирую код...")
+
     async with ChatActionSender.typing(bot=bot, chat_id=message.chat.id):
-        summary_result = await analysis_service.submit_text_code(user_text, user_id)
-    if not summary_result['ok']:
-        if summary_result['kind'] == 'invalid_input':
-            await waiting_msg.edit_text(summary_result['message'])
-            return
-        elif summary_result['kind'] == 'short_input':
-            await waiting_msg.edit_text(summary_result['message'])
-            return
-        elif summary_result['kind'] == 'command_input':
-            await waiting_msg.edit_text(summary_result['message'])
-            return
-        elif summary_result['kind'] == 'summary_error':
-            await waiting_msg.edit_text(summary_result["message"])
-            return
-        elif summary_result["kind"] == 'not_code':
-            await waiting_msg.edit_text(summary_result["message"])
-            return
-        else:
-            await waiting_msg.edit_text('Неизвестная ошибка')
-            return
+        result = await submit_text_use_case.execute(cmd)
+
+    if result.kind == "invalid_input":
+        await waiting_msg.edit_text("Пустой ввод. Отправь код или технический фрагмент.")
+        return
+
+    if result.kind == "short_input":
+        await waiting_msg.edit_text("Слишком короткий фрагмент. Отправь больше контекста.")
+        return
+
+    if result.kind == "command_input":
+        await waiting_msg.edit_text("Это похоже на команду, а не на код для анализа.")
+        return
+
+    if result.kind == "not_code":
+        await waiting_msg.edit_text("Это не похоже на технический контент или код.")
+        return
+
+    if result.kind == "summary_error":
+        await waiting_msg.edit_text(
+            result.error_message or "Не удалось подготовить краткий обзор."
+        )
+        return
 
     try:
-        await waiting_msg.edit_text(f"✅ Код получен\n\n📊 Краткая сводка:\n{summary_result['summary_text']}", parse_mode="Markdown")
+        await waiting_msg.edit_text(
+            f"✅ Код получен\n\n📊 Краткая сводка:\n{result.summary_text}",
+            parse_mode="Markdown",
+        )
     except TelegramBadRequest:
         await waiting_msg.edit_text(
-            escape_markdown_outside_code_blocks(summary_result['summary_text']),
-            parse_mode="Markdown"
+            escape_markdown_outside_code_blocks(result.summary_text or ""),
+            parse_mode="Markdown",
         )
+
     await state.update_data(
         archive_file=None,
         archive_name=None,
         archive_summaries=None,
         active_file_name=None,
     )
-
-    mode_key = summary_result.get("mode_key", "code_review")
+    mode_key = result.mode or selected_mode or 'code_review'
     text = MODE_HEADERS.get(mode_key, "👇 Что делаем дальше?")
     msg = await message.answer(
         text,
-        reply_markup=quick_actions_keyboard(mode_key)
+        reply_markup=quick_actions_keyboard(mode_key),
     )
-    await state.update_data(analysis_msg_id=msg.message_id, selected_mode=mode_key,)
-    await state.update_data(detected_kind=summary_result.get("detected_kind", "code"))
+    await state.update_data(
+        analysis_msg_id=msg.message_id,
+        selected_mode=mode_key,
+        detected_kind=result.detected_kind or 'code',
+    )
     await state.set_state(UserState.waiting_for_action)
 
 @router.callback_query(F.data.startswith("analysis:"))
@@ -207,60 +225,86 @@ async def process_analysis_selection(
 async def process_quick_action(
     c: types.CallbackQuery,
     state: FSMContext,
-    code_processor: CodeProcessor,
-    context_manager: ContextManager,
+    bot: Bot,
+    run_action_use_case: RunActionUseCase,
     message_splitter: MessageSplitter,
-    bot: Bot
-):  
+):
     data = await state.get_data()
+
     await cleanup_feedback_before_new_action(
         bot,
         c.from_user.id,
         state,
         preserve_ids={data.get("main_menu_msg_id"), c.message.message_id},
     )
-    user_id = c.from_user.id
-    analysis_service = AnalysisService(code_processor, context_manager)
-    _, action_key = c.data.split(":", 1)
+
     await deactivate_previous_response_markup(
         state=state,
         chat_id=c.from_user.id,
-        bot=bot
+        bot=bot,
     )
-    await c.answer()
-    status = await start_callback_status(c, state, "⏳ Выполняю...")
-    async with ChatActionSender.typing(bot=bot, chat_id=c.message.chat.id):
-        result = await analysis_service.run_action_on_saved_code(user_id, action_key)
-    if not result['ok']:
-        if result['kind'] == 'missing_context':
-            await status.edit_text(result['message'])
-            return
-        elif result["kind"] == 'unknown_action':
-            await status.edit_text(result['message'])
-            return
-        elif result['kind'] == 'process_error':
-            await status.edit_text(result['message'])
-            return
-        elif result["kind"] == 'action_error':
-            await status.edit_text(result["message"])
-            return
-        else:
-            await status.edit_text('Неизвестная ошибка')
-            return
-        
-    context = await context_manager.get_context(user_id)
-    safe_mode = result['mode_title'].replace('*', '').replace('_', '')
-    safe_action = result['button_text'].replace('*', '').replace('_', '')
 
-    if should_offer_full_response_download(result['mode_key'], action_key, result["button_text"]):
-        pure_language, pure_code = extract_pure_code_from_response(result['message'])
+    await c.answer()
+
+    _, action_key = c.data.split(":", 1)
+
+    cmd = RunActionCommand(
+        user_id=c.from_user.id,
+        action_key=action_key,
+    )
+
+    status = await start_callback_status(c, state, "⏳ Выполняю...")
+
+    async with ChatActionSender.typing(bot=bot, chat_id=c.message.chat.id):
+        result = await run_action_use_case.execute(cmd)
+
+    if result.kind == "missing_context":
+        await status.edit_text(
+            result.error_message or "Сначала отправь код или технический контент для анализа."
+        )
+        return
+
+    if result.kind == "unknown_action":
+        await status.edit_text(
+            result.error_message or "Неизвестное действие."
+        )
+        return
+
+    if result.kind == "process_error":
+        await status.edit_text(
+            result.error_message or "Ошибка при выполнении действия."
+        )
+        return
+
+    if result.kind == "action_error":
+        await status.edit_text(
+            result.error_message or "Не удалось получить ответ."
+        )
+        return
+
+    mode_key = result.mode or "code_review"
+
+    mode_data = prompts.get_mode_by_key_or_title(mode_key) or {}
+    mode_title = mode_data.get("title", mode_key)
+
+    action_data = mode_data.get("actions", {}).get(action_key, {})
+    button_text = action_data.get("button_text", action_key)
+
+    safe_mode = mode_title.replace("*", "").replace("_", "")
+    safe_action = button_text.replace("*", "").replace("_", "")
+
+    response_text = result.response_text or ""
+
+    if should_offer_full_response_download(mode_key, action_key, button_text):
+        pure_language, pure_code = extract_pure_code_from_response(response_text)
+
         if pure_code is not None:
-            ext = get_extension_by_language(pure_language or result['language'])
+            ext = get_extension_by_language(pure_language or result.language)
             filename = f"{action_key}_response.{ext}"
             file_content = pure_code
         else:
             filename = f"{action_key}_response.md"
-            file_content = result['message']
+            file_content = response_text
 
         request_id = uuid.uuid4().hex[:8]
         download_id = await store_full_response_download(
@@ -272,7 +316,7 @@ async def process_quick_action(
             action_title=safe_action,
         )
 
-        preview = build_response_preview(result["message"])
+        preview = build_response_preview(response_text)
 
         safe_mode_md = escape_markdown_text(safe_mode)
         safe_action_md = escape_markdown_text(safe_action)
@@ -304,31 +348,30 @@ async def process_quick_action(
                 reply_markup=final_markup,
             )
 
+        followup_text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
+        quick_msg = await c.message.answer(
+            followup_text,
+            reply_markup=quick_actions_keyboard(mode_key),
+            parse_mode="Markdown",
+        )
+
         await state.update_data(
             last_preview_message_id=status.message_id,
             active_response_id=download_id,
-            last_mode_key=result["mode_key"],
+            last_mode_key=mode_key,
             last_action_key=action_key,
-            last_button_text=result["button_text"],
-            last_content_kind=(context.metadata or {}).get("detected_kind"),
+            last_button_text=button_text,
+            last_content_kind=result.detected_kind,
             last_is_download_preview=True,
-            feedback_query_preview=(context.code or "")[:500],
+            feedback_query_preview=result.query_preview or "",
+            quick_action_msg_id=quick_msg.message_id,
         )
-
-        actions_kb = quick_actions_keyboard(result['mode_key'])
-        mode_key = result["mode_key"]
-        text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
-        quick_msg = await c.message.answer(
-            text,
-            reply_markup=actions_kb,
-            parse_mode="Markdown"
-        )
-        await state.update_data(quick_action_msg_id=quick_msg.message_id)
         return
 
     header = f"✅ Анализ выполнен!\n\n*Режим*: {safe_mode}\n*Действие*: {safe_action}\n\n"
-    full_text = header + result['message']
+    full_text = header + response_text
     parts = message_splitter.split_message(full_text)
+
     last_msg = None
 
     for i, part in enumerate(parts):
@@ -336,10 +379,7 @@ async def process_quick_action(
         try:
             if i == 0:
                 try:
-                    sent = await status.edit_text(
-                        text_part,
-                        parse_mode="Markdown",
-                    )
+                    sent = await status.edit_text(text_part, parse_mode="Markdown")
                 except TelegramBadRequest:
                     sent = await status.edit_text(
                         escape_markdown_outside_code_blocks(text_part),
@@ -347,16 +387,12 @@ async def process_quick_action(
                     )
             else:
                 try:
-                    sent = await c.message.answer(
-                        text_part,
-                        parse_mode="Markdown",
-                    )
+                    sent = await c.message.answer(text_part, parse_mode="Markdown")
                 except TelegramBadRequest:
                     sent = await c.message.answer(
                         escape_markdown_outside_code_blocks(text_part),
                         parse_mode="Markdown",
                     )
-
             last_msg = sent
         except Exception:
             last_msg = await c.message.answer(
@@ -366,27 +402,26 @@ async def process_quick_action(
 
     if last_msg:
         try:
-            await last_msg.edit_reply_markup(
-                reply_markup=feedback_kb(last_msg.message_id)
-            )
+            await last_msg.edit_reply_markup(reply_markup=feedback_kb(last_msg.message_id))
         except Exception:
             pass
-    mode_key = result["mode_key"]
-    text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
-    actions_kb = quick_actions_keyboard(result['mode_key'])
+
+    followup_text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
     quick_msg = await c.message.answer(
-        text,
-        reply_markup=actions_kb,
-        parse_mode="Markdown"
+        followup_text,
+        reply_markup=quick_actions_keyboard(mode_key),
+        parse_mode="Markdown",
     )
+
     await state.update_data(
-        last_mode_key=result["mode_key"],
+        last_mode_key=mode_key,
         last_action_key=action_key,
-        last_button_text=result["button_text"],
-        last_content_kind=(context.metadata or {}).get("detected_kind"),
+        last_button_text=button_text,
+        last_content_kind=result.detected_kind,
         last_is_download_preview=False,
-        feedback_query_preview=(context.code or "")[:500],
-        quick_action_msg_id=quick_msg.message_id,)
+        feedback_query_preview=result.query_preview or "",
+        quick_action_msg_id=quick_msg.message_id,
+    )
 
 @router.callback_query(F.data.startswith("download_full_response:"))
 async def download_full_response_handler(c: types.CallbackQuery, state: FSMContext):
