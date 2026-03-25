@@ -16,13 +16,13 @@ class FakeDetection:
         self.confidence = confidence
         self.language_hint = language_hint
         self.reasons = reasons or []
-        self.scores = {}
+        self.scores: dict[str, float] = {}
 
 
 class FakeContentDetector:
     def __init__(self, detection: FakeDetection):
         self.detection = detection
-        self.last_text = None
+        self.last_text: str | None = None
 
     def detect(self, text: str):
         self.last_text = text
@@ -165,9 +165,7 @@ async def test_execute_returns_summary_error_when_quick_summary_raises():
     use_case = SubmitTextUseCase(
         code_processor=FakeCodeProcessor(summary_exception=RuntimeError("boom")),
         context_manager=FakeContextManager(),
-        content_detector=FakeContentDetector(
-            FakeDetection(kind="code", language_hint="python")
-        ),
+        content_detector=FakeContentDetector(FakeDetection(kind="code", language_hint="python")),
     )
 
     cmd = SubmitTextCommand(
@@ -190,9 +188,7 @@ async def test_execute_returns_summary_error_when_quick_summary_unsuccessful():
             summary_result={"success": False, "message": "Ошибка summary"}
         ),
         context_manager=FakeContextManager(),
-        content_detector=FakeContentDetector(
-            FakeDetection(kind="code", language_hint="python")
-        ),
+        content_detector=FakeContentDetector(FakeDetection(kind="code", language_hint="python")),
     )
 
     cmd = SubmitTextCommand(
@@ -217,9 +213,7 @@ async def test_execute_returns_summary_ok_and_saves_context_for_code():
     use_case = SubmitTextUseCase(
         code_processor=code_processor,
         context_manager=context_manager,
-        content_detector=FakeContentDetector(
-            FakeDetection(kind="code", language_hint="python")
-        ),
+        content_detector=FakeContentDetector(FakeDetection(kind="code", language_hint="python")),
     )
 
     cmd = SubmitTextCommand(
@@ -249,16 +243,12 @@ async def test_execute_returns_summary_ok_and_saves_context_for_code():
 
 @pytest.mark.asyncio
 async def test_execute_routes_json_data_to_json_analysis_mode():
-    code_processor = FakeCodeProcessor(
-        summary_result={"success": True, "message": "JSON summary"}
-    )
+    code_processor = FakeCodeProcessor(summary_result={"success": True, "message": "JSON summary"})
     context_manager = FakeContextManager(language="json")
     use_case = SubmitTextUseCase(
         code_processor=code_processor,
         context_manager=context_manager,
-        content_detector=FakeContentDetector(
-            FakeDetection(kind="json_data", language_hint="json")
-        ),
+        content_detector=FakeContentDetector(FakeDetection(kind="json_data", language_hint="json")),
     )
 
     cmd = SubmitTextCommand(

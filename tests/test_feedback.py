@@ -38,9 +38,7 @@ class FakeBot:
         self.edit_message_text_calls.append(kwargs)
 
     async def delete_message(self, chat_id, message_id):
-        self.delete_message_calls.append(
-            {"chat_id": chat_id, "message_id": message_id}
-        )
+        self.delete_message_calls.append({"chat_id": chat_id, "message_id": message_id})
 
     async def edit_message_reply_markup(self, **kwargs):
         self.edit_message_reply_markup_calls.append(kwargs)
@@ -124,9 +122,7 @@ class FakeCallbackQuery:
         self.answer_calls = []
 
     async def answer(self, text=None, show_alert=False):
-        self.answer_calls.append(
-            {"text": text, "show_alert": show_alert}
-        )
+        self.answer_calls.append({"text": text, "show_alert": show_alert})
 
 
 @pytest.mark.asyncio
@@ -327,7 +323,10 @@ async def test_handle_detailed_feedback_standalone_host_deleted(monkeypatch):
 
     assert len(feedback_logger.calls) == 1
     assert feedback_logger.calls[0]["reason_code"] == "other"
-    assert feedback_logger.calls[0]["feedback_text"] == "Ответ получился слишком общим, не хватает деталей"
+    assert (
+        feedback_logger.calls[0]["feedback_text"]
+        == "Ответ получился слишком общим, не хватает деталей"
+    )
 
     assert bot.delete_message_calls == [{"chat_id": 123, "message_id": 88}]
     assert bot.edit_message_text_calls == []

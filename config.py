@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Optional
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -22,16 +22,16 @@ class BotConfig:
     redis_host: str
     redis_port: int
     redis_db: int
-    redis_password: Optional[str]
+    redis_password: str | None
 
     cache_ttl: int
     cache_prefix: str
     llm_timeout: int
 
-    proxy_url: Optional[str]
+    proxy_url: str | None
 
     @classmethod
-    def from_env(cls) -> "BotConfig":
+    def from_env(cls) -> BotConfig:
         token = os.getenv("BOT_TOKEN")
         if not token:
             raise ValueError("BOT_TOKEN не найден в переменных окружения")
@@ -85,6 +85,7 @@ def reset_config_cache() -> None:
 class _LazyConfigProxy:
     def __getattr__(self, item):
         return getattr(get_config(), item)
+
     def __repr__(self) -> str:
         try:
             cfg = get_config()

@@ -1,9 +1,11 @@
-from openai import AsyncOpenAI, APITimeoutError
-from config import config
 import asyncio
+
+from openai import APITimeoutError, AsyncOpenAI
+
 import prompts
-from services.exeptions import LLMServiceError
+from config import config
 from logger import main_logger
+from services.exeptions import LLMServiceError
 
 client = AsyncOpenAI(
     base_url="https://openrouter.ai/api/v1",
@@ -100,7 +102,7 @@ async def _request_once(text: str, system_prompt: str, model: str) -> str:
     return normalized
 
 
-async def generate(text: str, mode: str = None) -> str:
+async def generate(text: str, mode: str | None = None) -> str:
     mode_key = _resolve_mode_key(mode)
 
     system_prompt = prompts.SYSTEM_PROMPTS["default"]
@@ -113,7 +115,7 @@ async def generate(text: str, mode: str = None) -> str:
 
     try:
         for model_idx, model in enumerate(models):
-            for attempt in range(2): 
+            for attempt in range(2):
                 response = await _request_once(text, system_prompt, model)
 
                 if response:
@@ -138,7 +140,7 @@ async def generate(text: str, mode: str = None) -> str:
 
         return ""
 
-    except (TimeoutError, asyncio.TimeoutError, APITimeoutError) as e:
+    except (TimeoutError, APITimeoutError) as e:
         raise LLMServiceError(
             "Сервис нейросети долго не отвечает (таймаут). Попробуйте позже или выберите другой режим."
         ) from e

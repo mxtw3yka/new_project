@@ -1,11 +1,13 @@
 from io import BytesIO
 
 from application.dto.archive_ingestion import (
+    ArchiveFileSummary,
     ArchiveIngestionCommand,
     ArchiveIngestionResult,
 )
 from services.archive_extractor_service import ArchiveExtractorService
 from services.archive_policy import get_archive_extension, is_supported_archive
+from services.content_detector import DetectionResult
 from services.language_detection_service import LanguageDetectionService
 
 
@@ -26,14 +28,11 @@ class ArchiveIngestionUseCase:
         self.code_processor = code_processor
         self.context_manager = context_manager
         self.content_detector = content_detector
-        self.language_detection_service = (
-            language_detection_service or LanguageDetectionService()
-        )
+        self.language_detection_service = language_detection_service or LanguageDetectionService()
         self.archive_extractor_service = archive_extractor_service or ArchiveExtractorService(
             max_file_size=max_file_size or ArchiveExtractorService().max_file_size
         )
 
-        # Оставлено для обратной совместимости, если кто-то явно передаёт свой список архивов
         self.archive_extensions = (
             {
                 ext.lower() if ext.startswith(".") else f".{ext.lower()}"
@@ -42,9 +41,6 @@ class ArchiveIngestionUseCase:
             if archive_extensions is not None
             else None
         )
-
-        # Аргумент больше не должен рулить фильтрацией тут.
-        # Фильтрация вынесена в ArchiveExtractorService / archive_policy.
         self.supported_extensions = supported_extensions
 
     async def execute(self, cmd: ArchiveIngestionCommand) -> ArchiveIngestionResult:
@@ -65,8 +61,8 @@ class ArchiveIngestionUseCase:
                 error_message="Архив пуст",
             )
 
-        summaries: dict[str, dict] = {}
-        valid_files: list[tuple[str, str, object, str]] = []
+        summaries: dict[str, ArchiveFileSummary] = {}
+        valid_files: list[tuple[str, str, DetectionResult, str]] = []
 
         for file_item in files:
             name, raw_content = self._normalize_extracted_file(file_item)
@@ -167,7 +163,6 @@ class ArchiveIngestionUseCase:
         try:
             return self.content_detector.detect(text, filename=filename)
         except TypeError:
-            # Для старых fake/mocks в тестах
             return self.content_detector.detect(text)
 
     async def _quick_summary(
@@ -184,7 +179,6 @@ class ArchiveIngestionUseCase:
                 detected_kind=detected_kind,
             )
         except TypeError:
-            # Для старых fake/mocks в тестах
             return await self.code_processor.quick_summary(
                 code=code,
                 language=language,

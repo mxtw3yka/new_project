@@ -13,7 +13,7 @@ class FileContentService:
         if isinstance(payload, str):
             return payload
 
-        if not isinstance(payload, (bytes, bytearray)):
+        if not isinstance(payload, bytes | bytearray):
             return None
 
         raw = bytes(payload)

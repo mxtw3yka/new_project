@@ -1,9 +1,13 @@
 import os
+import platform
+import shutil
 import tarfile
 import tempfile
 import zipfile
 from dataclasses import dataclass
 from io import BytesIO
+from pathlib import Path
+from typing import Literal
 from zipfile import BadZipFile
 
 import rarfile
@@ -83,7 +87,9 @@ class ArchiveExtractorService:
         filename: str,
     ) -> list[ExtractedArchiveFile]:
         files: list[ExtractedArchiveFile] = []
-        mode = "r:gz" if filename.lower().endswith(".gz") else "r"
+
+        tar_content.seek(0)
+        mode: Literal["r:", "r:gz"] = "r:gz" if filename.lower().endswith(".gz") else "r:"
 
         with tarfile.open(fileobj=tar_content, mode=mode) as tar:
             for member in tar.getmembers():
@@ -125,8 +131,11 @@ class ArchiveExtractorService:
 
     async def _extract_from_rar(self, rar_content: BytesIO) -> list[ExtractedArchiveFile]:
         rar_content.seek(0)
-        temp_path = None
+        temp_path: str | None = None
         files: list[ExtractedArchiveFile] = []
+
+        if not self._configure_rar_backend():
+            return []
 
         try:
             with tempfile.NamedTemporaryFile(suffix=".rar", delete=False) as tmp:
@@ -145,7 +154,9 @@ class ArchiveExtractorService:
                         continue
 
                     try:
-                        content_bytes = rf.read(info.filename)
+                        with rf.open(info) as extracted:
+                            content_bytes = extracted.read(self.max_file_size + 1)
+
                         if len(content_bytes) > self.max_file_size:
                             continue
 
@@ -171,3 +182,54 @@ class ArchiveExtractorService:
                 os.remove(temp_path)
 
         return files
+
+    def _configure_rar_backend(self) -> bool:
+        explicit_tool = os.getenv("UNRAR_TOOL_PATH")
+        if explicit_tool:
+            return self._try_activate_unrar_tool(explicit_tool)
+
+        if platform.system().lower() == "windows":
+            bundled_unrar = self._get_bundled_windows_unrar_path()
+            if bundled_unrar and self._try_activate_unrar_tool(str(bundled_unrar)):
+                return True
+
+        for tool_name in ("unrar", "unar", "7z", "7zz", "bsdtar"):
+            tool_path = shutil.which(tool_name)
+            if not tool_path:
+                continue
+
+            if self._try_activate_tool(tool_name, tool_path):
+                return True
+
+        return False
+
+    def _try_activate_unrar_tool(self, tool_path: str) -> bool:
+        try:
+            rarfile.UNRAR_TOOL = tool_path
+            rarfile.tool_setup(force=True)
+            return True
+        except Exception:
+            return False
+
+    def _try_activate_tool(self, tool_name: str, tool_path: str) -> bool:
+        try:
+            if tool_name == "unrar":
+                rarfile.UNRAR_TOOL = tool_path
+            elif tool_name == "unar":
+                rarfile.UNAR_TOOL = tool_path
+            elif tool_name in {"7z", "7zz"}:
+                rarfile.SEVENZIP_TOOL = tool_path
+            elif tool_name == "bsdtar":
+                rarfile.BSDTAR_TOOL = tool_path
+            else:
+                return False
+
+            rarfile.tool_setup(force=True)
+            return True
+        except Exception:
+            return False
+
+    def _get_bundled_windows_unrar_path(self) -> Path | None:
+        project_root = Path(__file__).resolve().parent.parent
+        bundled_path = project_root / "UnRAR.exe"
+        return bundled_path if bundled_path.exists() else None

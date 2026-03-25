@@ -18,7 +18,7 @@ class FakeDetection:
         self.confidence = confidence
         self.language_hint = language_hint
         self.reasons = reasons or []
-        self.scores = {}
+        self.scores: dict[str, float] = {}
 
 
 class FakeContentDetector:
@@ -32,7 +32,9 @@ class FakeContentDetector:
         if lower_name.endswith(".log"):
             return FakeDetection(kind="log", language_hint="text")
 
-        if lower_name.endswith((".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env")):
+        if lower_name.endswith(
+            (".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env")
+        ):
             return FakeDetection(kind="config", language_hint="json")
 
         if "def " in stripped or "print(" in stripped or "return " in stripped:
@@ -265,8 +267,7 @@ async def test_execute_success_with_log_file(monkeypatch):
     )
 
     log_text = (
-        "2026-03-17 18:28:14 - bot - INFO - start\n"
-        "2026-03-17 18:28:15 - bot - ERROR - failed\n"
+        "2026-03-17 18:28:14 - bot - INFO - start\n2026-03-17 18:28:15 - bot - ERROR - failed\n"
     )
 
     async def fake_extract(_):

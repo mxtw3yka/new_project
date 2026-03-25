@@ -1,4 +1,3 @@
-import pytest
 from utils.markdown import escape_markdown_outside_code_blocks
 
 

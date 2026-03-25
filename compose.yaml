@@ -1,0 +1,44 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: codexmirea-redis
+    restart: unless-stopped
+    command: >
+      sh -c 'if [ -n "$$REDIS_PASSWORD" ];
+      then redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD";
+      else redis-server --appendonly yes;
+      fi'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+
+  bot:
+    build:
+      context: .
+      dockerfile: DockerFile
+    container_name: codexmirea-bot
+    restart: unless-stopped
+    depends_on:
+      - redis
+    env_file:
+      - .env
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+      API_TOKEN: ${API_TOKEN}
+      ADMIN_IDS: ${ADMIN_IDS:-}
+      LOGGING_LEVEL: ${LOGGING_LEVEL:-INFO}
+      MAX_MESSAGE_LEN: ${MAX_MESSAGE_LEN:-4000}
+      MIN_MESSAGE_LEN: ${MIN_MESSAGE_LEN:-20}
+      CACHE_TTL: ${CACHE_TTL:-86400}
+      CACHE_PREFIX: ${CACHE_PREFIX:-llm_cache}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-300}
+      PROXY_URL: ${PROXY_URL:-}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: python bot.py
+
+volumes:
+  redis_data:

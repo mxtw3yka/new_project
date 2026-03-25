@@ -1,6 +1,6 @@
 import pytest
 
-from utils.splitter import MessageSplitter, CodeBlock
+from utils.splitter import CodeBlock, MessageSplitter
 
 
 @pytest.fixture

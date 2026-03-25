@@ -1,5 +1,4 @@
 import re
-from typing import List
 from dataclasses import dataclass
 
 
@@ -18,7 +17,7 @@ class MessageSplitter:
         self.max_len = max_len
         self.code_block_regex = re.compile(r"```(\w*)\s*\n([\s\S]*?)\n```")
 
-    def split_message(self, text: str) -> List[str]:
+    def split_message(self, text: str) -> list[str]:
         if len(text) <= self.max_len:
             return [text]
 
@@ -28,7 +27,7 @@ class MessageSplitter:
 
         return self._split_preserving_order(text, code_blocks)
 
-    def _extract_code_blocks(self, text: str) -> List[CodeBlock]:
+    def _extract_code_blocks(self, text: str) -> list[CodeBlock]:
         blocks = []
         for match in self.code_block_regex.finditer(text):
             language = match.group(1) or ""
@@ -48,7 +47,7 @@ class MessageSplitter:
 
         return blocks
 
-    def _split_text_only(self, text: str) -> List[str]:
+    def _split_text_only(self, text: str) -> list[str]:
         if len(text) <= self.max_len:
             return [text]
 
@@ -63,13 +62,13 @@ class MessageSplitter:
 
         return self._merge_small_parts(parts)
 
-    def _split_preserving_order(self, text: str, code_blocks: List[CodeBlock]) -> List[str]:
+    def _split_preserving_order(self, text: str, code_blocks: list[CodeBlock]) -> list[str]:
         code_blocks.sort(key=lambda x: x.start_pos)
         parts = []
         current_pos = 0
 
         for block in code_blocks:
-            text_before = text[current_pos:block.start_pos]
+            text_before = text[current_pos : block.start_pos]
             if text_before.strip():
                 parts.extend(self._split_text_only(text_before))
 
@@ -86,14 +85,14 @@ class MessageSplitter:
 
         return parts
 
-    def _split_code_block(self, block: CodeBlock) -> List[str]:
+    def _split_code_block(self, block: CodeBlock) -> list[str]:
         parts = []
         lines = block.code.split("\n")
 
         language_prefix = f"```{block.language}\n" if block.language else "```\n"
         code_suffix = "\n```"
 
-        current_lines = []
+        current_lines: list[str] = []
         part_num = 1
 
         for line in lines:
@@ -112,9 +111,11 @@ class MessageSplitter:
                     part_num += 1
                     current_lines = [line]
                 else:
-                    max_line_len = self.max_len - len(header) - len(language_prefix) - len(code_suffix) - 20
+                    max_line_len = (
+                        self.max_len - len(header) - len(language_prefix) - len(code_suffix) - 20
+                    )
                     for i in range(0, len(line), max_line_len):
-                        chunk = line[i:i + max_line_len]
+                        chunk = line[i : i + max_line_len]
                         chunk_text = f"{language_prefix}{chunk}{code_suffix}"
                         parts.append(f"*Код, часть {part_num}*\n{chunk_text}")
                         part_num += 1
@@ -130,12 +131,12 @@ class MessageSplitter:
 
         for idx, part in enumerate(parts, start=1):
             first_newline = part.find("\n")
-            body = part[first_newline + 1:] if first_newline != -1 else part
+            body = part[first_newline + 1 :] if first_newline != -1 else part
             normalized_parts.append(f"*Код, часть {idx}/{total_parts}*\n{body}")
 
         return normalized_parts
 
-    def _split_long_paragraph(self, paragraph: str) -> List[str]:
+    def _split_long_paragraph(self, paragraph: str) -> list[str]:
         sentences = re.split(r"(?<=[.!?])\s+", paragraph)
         if len(sentences) == 1 and len(paragraph) > self.max_len:
             sentences = paragraph.split(" ")
@@ -154,7 +155,7 @@ class MessageSplitter:
 
                 if len(current_part) > self.max_len:
                     for i in range(0, len(current_part), self.max_len):
-                        parts.append(current_part[i:i + self.max_len])
+                        parts.append(current_part[i : i + self.max_len])
                     current_part = ""
 
         if current_part:
@@ -162,7 +163,7 @@ class MessageSplitter:
 
         return parts
 
-    def _merge_small_parts(self, parts: List[str], min_length: int = 1000) -> List[str]:
+    def _merge_small_parts(self, parts: list[str], min_length: int = 1000) -> list[str]:
         if not parts:
             return []
 

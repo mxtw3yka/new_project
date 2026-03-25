@@ -64,9 +64,7 @@ SUPPORTED_ARCHIVE_EXTENSIONS = {
 }
 
 SUPPORTED_ARCHIVE_MEMBER_EXTENSIONS = {
-    f".{ext}"
-    for ext in SUPPORTED_TEXT_EXTENSIONS
-    if ext not in {"dockerfile"}
+    f".{ext}" for ext in SUPPORTED_TEXT_EXTENSIONS if ext not in {"dockerfile"}
 } | {".env"}
 
 

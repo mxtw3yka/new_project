@@ -1,14 +1,14 @@
-import pytest
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 
-from routers.start_menu import cmd_start
 from routers.analysis_flow import process_quick_action
+from routers.start_menu import cmd_start
 from states import UserState
 
 
@@ -39,9 +39,11 @@ class TestBotIntegration:
         mock_context_manager = AsyncMock()
         mock_context_manager.get_context.return_value = None
 
-        with patch("routers.start_menu.main_logger"), \
-             patch("routers.start_menu.request_logger"), \
-             patch("routers.start_menu.cleanup_feedback_before_new_action", new_callable=AsyncMock):
+        with (
+            patch("routers.start_menu.main_logger"),
+            patch("routers.start_menu.request_logger"),
+            patch("routers.start_menu.cleanup_feedback_before_new_action", new_callable=AsyncMock),
+        ):
             await cmd_start(
                 message,
                 state,
@@ -93,14 +95,23 @@ class TestBotIntegration:
             query_preview="def test():\n    return 1\n",
         )
 
-        with patch("routers.analysis_flow.cleanup_feedback_before_new_action", new_callable=AsyncMock), \
-             patch("routers.analysis_flow.deactivate_previous_response_markup", new_callable=AsyncMock), \
-             patch("routers.analysis_flow.start_callback_status", new_callable=AsyncMock, return_value=status), \
-             patch("routers.analysis_flow.should_offer_full_response_download", return_value=False), \
-             patch("routers.analysis_flow.quick_actions_keyboard", return_value=None), \
-             patch("routers.analysis_flow.feedback_kb", return_value=None), \
-             patch("routers.analysis_flow.ChatActionSender.typing", return_value=noop_typing()):
-
+        with (
+            patch(
+                "routers.analysis_flow.cleanup_feedback_before_new_action", new_callable=AsyncMock
+            ),
+            patch(
+                "routers.analysis_flow.deactivate_previous_response_markup", new_callable=AsyncMock
+            ),
+            patch(
+                "routers.analysis_flow.start_callback_status",
+                new_callable=AsyncMock,
+                return_value=status,
+            ),
+            patch("routers.analysis_flow.should_offer_full_response_download", return_value=False),
+            patch("routers.analysis_flow.quick_actions_keyboard", return_value=None),
+            patch("routers.analysis_flow.feedback_kb", return_value=None),
+            patch("routers.analysis_flow.ChatActionSender.typing", return_value=noop_typing()),
+        ):
             await process_quick_action(
                 c=callback,
                 state=state,

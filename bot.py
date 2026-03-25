@@ -1,21 +1,27 @@
-from aiogram import Bot, Dispatcher, types
 import asyncio
-from logger import main_logger, error_logger
-from config import config
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import redis.asyncio as aioredis
+from aiogram import BaseMiddleware, Bot, Dispatcher, types
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.fsm.storage.redis import RedisStorage
-from services.code_processor import CodeProcessor
+from aiogram.types import TelegramObject
+
+from application.usecase.archive_ingestion_use_case import ArchiveIngestionUseCase
+from application.usecase.file_ingestion_use_case import FileIngestionUseCase
+from application.usecase.run_action_use_case import RunActionUseCase
+from application.usecase.text_submit_usecase import SubmitTextUseCase
+from config import config
 from context.context_manager import ContextManager
 from feedback.log_feedback import FeedbackLogger
-from utils.splitter import MessageSplitter
-from services.exeptions import AppError
-import redis.asyncio as aioredis
-from aiogram.client.session.aiohttp import AiohttpSession
-from routers import start_menu, my_code, file_flow, analysis_flow, mode_flow, feedback_flow
-from application.usecase.text_submit_usecase import SubmitTextUseCase
+from logger import error_logger, main_logger
+from routers import analysis_flow, feedback_flow, file_flow, mode_flow, my_code, start_menu
+from services.code_processor import CodeProcessor
 from services.content_detector import ContentDetector
-from application.usecase.run_action_use_case import RunActionUseCase
-from application.usecase.file_ingestion_use_case import FileIngestionUseCase
-from application.usecase.archive_ingestion_use_case import ArchiveIngestionUseCase
+from services.exeptions import AppError
+from utils.splitter import MessageSplitter
+
 redis_url = f"redis://{config.redis_host}:{config.redis_port}/{config.redis_db}"
 if config.redis_password:
     redis_url = f"redis://:{config.redis_password}@{config.redis_host}:{config.redis_port}/{config.redis_db}"
@@ -40,24 +46,36 @@ submit_text_use_case = SubmitTextUseCase(
     context_manager=context_manager,
     content_detector=content_detector,
 )
-run_action_use_case = RunActionUseCase(code_processor=code_processor, context_manager=context_manager)
-file_ingestion_use_case = FileIngestionUseCase(code_processor=code_processor,context_manager=context_manager, content_detector=content_detector, )
+run_action_use_case = RunActionUseCase(
+    code_processor=code_processor, context_manager=context_manager
+)
+file_ingestion_use_case = FileIngestionUseCase(
+    code_processor=code_processor,
+    context_manager=context_manager,
+    content_detector=content_detector,
+)
 archive_ingestion_use_case = ArchiveIngestionUseCase(
     code_processor=code_processor,
     context_manager=context_manager,
     content_detector=content_detector,
 )
-@dp.update.outer_middleware()
-async def services_middleware(handler, event, data):
-    data['code_processor'] = code_processor
-    data['context_manager'] = context_manager
-    data['feedback_logger'] = feedback_logger
-    data['message_splitter'] = message_splitter
-    data['submit_text_use_case'] = submit_text_use_case
-    data['run_action_use_case'] = run_action_use_case
-    data['file_ingestion_use_case'] = file_ingestion_use_case
-    data["archive_ingestion_use_case"] = archive_ingestion_use_case
-    return await handler(event, data)
+class ServicesMiddleware(BaseMiddleware):
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        data["code_processor"] = code_processor
+        data["context_manager"] = context_manager
+        data["feedback_logger"] = feedback_logger
+        data["message_splitter"] = message_splitter
+        data["submit_text_use_case"] = submit_text_use_case
+        data["run_action_use_case"] = run_action_use_case
+        data["file_ingestion_use_case"] = file_ingestion_use_case
+        data["archive_ingestion_use_case"] = archive_ingestion_use_case
+        return await handler(event, data)
+dp.update.outer_middleware(ServicesMiddleware())
 @dp.errors()
 async def error_handler(event: types.ErrorEvent):
     exception = event.exception
@@ -68,24 +86,26 @@ async def error_handler(event: types.ErrorEvent):
         return
 
     if isinstance(exception, AppError):
-        await message.answer(f'⚠️ {exception.message}')
+        await message.answer(f"⚠️ {exception.message}")
     else:
         error_logger.critical(f"Критическая ошибка: {exception}", exc_info=True)
         await message.answer("❌ Произошла внутренняя ошибка.")
 
+
 async def main():
     try:
         bot_info = await bot.get_me()
-        main_logger.info(f'Бот {bot_info.username} запущен')
+        main_logger.info(f"Бот {bot_info.username} запущен")
         await dp.start_polling(bot)
     except Exception as e:
-        error_logger.critical(f'Критическая ошибка: {e}', exc_info=True)
+        error_logger.critical(f"Критическая ошибка: {e}", exc_info=True)
     finally:
         await bot.session.close()
         await redis_client.aclose()
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     try:
         asyncio.run(main())
     except (KeyboardInterrupt, SystemExit):
-        main_logger.info('Бот остановлен')
+        main_logger.info("Бот остановлен")

@@ -1,6 +1,7 @@
-import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from routers.file_flow import handle_document
 from services.archive_policy import MAX_FILE_SIZE

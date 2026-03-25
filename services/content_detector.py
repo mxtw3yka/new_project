@@ -1,8 +1,7 @@
-from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
 import json
 import re
-
+from dataclasses import dataclass, field
+from typing import Any, Literal, cast
 
 ContentKind = Literal[
     "empty",
@@ -20,7 +19,7 @@ ContentKind = Literal[
 class DetectionResult:
     kind: ContentKind
     confidence: float
-    language_hint: Optional[str] = None
+    language_hint: str | None = None
     is_looks_like_code: bool = False
     reasons: list[str] = field(default_factory=list)
     scores: dict[str, int] = field(default_factory=dict)
@@ -224,7 +223,7 @@ class ContentDetector:
         second_score = candidates[1][1].score if len(candidates) > 1 else None
 
         return DetectionResult(
-            kind=best_kind,
+            kind=cast(ContentKind, best_kind),
             confidence=self._confidence_from_score(best_signal.score, second_score),
             language_hint=language_hint,
             is_looks_like_code=(best_kind == "code"),
@@ -263,9 +262,7 @@ class ContentDetector:
         if not sample:
             return SignalScore(score=score, reasons=reasons)
 
-        non_printable = sum(
-            1 for ch in sample if not (ch.isprintable() or ch in "\n\r\t")
-        )
+        non_printable = sum(1 for ch in sample if not (ch.isprintable() or ch in "\n\r\t"))
         non_printable_ratio = non_printable / len(sample)
         if non_printable_ratio >= 0.12:
             score += 6
@@ -417,12 +414,8 @@ class ContentDetector:
             score += 2
             reasons.append("diff_metadata")
 
-        plus = sum(
-            1 for line in lines if line.startswith("+") and not line.startswith("+++")
-        )
-        minus = sum(
-            1 for line in lines if line.startswith("-") and not line.startswith("---")
-        )
+        plus = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
+        minus = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
 
         if plus >= 3:
             score += 1
@@ -575,8 +568,10 @@ class ContentDetector:
         lower_name = (filename or "").lower()
         base_name = self._normalize_filename(filename)
 
-        if base_name == ".env" or base_name.startswith(".env.") or lower_name.endswith(
-            (".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf")
+        if (
+            base_name == ".env"
+            or base_name.startswith(".env.")
+            or lower_name.endswith((".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf"))
         ):
             score += 3
             reasons.append("filename_config")
@@ -589,9 +584,7 @@ class ContentDetector:
             score += 1
             reasons.append("json_braces")
 
-        json_pairs_hits = sum(
-            1 for line in head if re.match(r'^\s*"[^"]+"\s*:\s*.+,?$', line)
-        )
+        json_pairs_hits = sum(1 for line in head if re.match(r'^\s*"[^"]+"\s*:\s*.+,?$', line))
         if json_pairs_hits >= 2:
             score += 2
             reasons.append("json_pairs>=2")
@@ -606,9 +599,7 @@ class ContentDetector:
             score += 2
             reasons.append("config_json_keys>=2")
 
-        yaml_hits = sum(
-            1 for line in head if re.match(r"^\s*[A-Za-z0-9_.-]+\s*:\s*.*$", line)
-        )
+        yaml_hits = sum(1 for line in head if re.match(r"^\s*[A-Za-z0-9_.-]+\s*:\s*.*$", line))
         if yaml_hits >= 2:
             score += 2
             reasons.append("yaml_pairs>=2")
@@ -622,17 +613,13 @@ class ContentDetector:
             score += 3
             reasons.append("ini_section")
 
-        env_assign_hits = sum(
-            1 for line in head if re.match(r"^[A-Za-z0-9_.-]+\s*=\s*.+$", line)
-        )
+        env_assign_hits = sum(1 for line in head if re.match(r"^[A-Za-z0-9_.-]+\s*=\s*.+$", line))
         if env_assign_hits >= 1:
             score += 2
             reasons.append("key_equals_value")
 
         dotenv_hits = sum(
-            1
-            for line in head
-            if re.match(r"^(export\s+)?[A-Z_][A-Z0-9_]*\s*=\s*.*$", line)
+            1 for line in head if re.match(r"^(export\s+)?[A-Z_][A-Z0-9_]*\s*=\s*.*$", line)
         )
         if dotenv_hits >= 1:
             score += 3
@@ -799,7 +786,11 @@ class ContentDetector:
             score += 3
             reasons.append("single_line_code")
 
-        if len(lines) == 1 and lower_name.endswith(filename_bonus_exts) and re.search(r"^[A-Za-z_][A-Za-z0-9_]*\s*\(.*\)$", lines[0]):
+        if (
+            len(lines) == 1
+            and lower_name.endswith(filename_bonus_exts)
+            and re.search(r"^[A-Za-z_][A-Za-z0-9_]*\s*\(.*\)$", lines[0])
+        ):
             score += 2
             reasons.append("single_line_call_with_code_filename")
 
@@ -838,7 +829,7 @@ class ContentDetector:
         text: str,
         filename: str | None = None,
         mime_type: str | None = None,
-    ) -> Optional[str]:
+    ) -> str | None:
         lower_name = (filename or "").lower()
         for ext, lang in self._EXT_LANGUAGE_MAP.items():
             if lower_name.endswith(ext):
@@ -873,12 +864,14 @@ class ContentDetector:
             return "javascript"
         if re.search(r"#include\s*<|std::", head):
             return "cpp"
-        if re.search(r"^\s*SELECT\b|\bINSERT INTO\b|\bUPDATE\b|\bDELETE FROM\b", head, re.IGNORECASE):
+        if re.search(
+            r"^\s*SELECT\b|\bINSERT INTO\b|\bUPDATE\b|\bDELETE FROM\b", head, re.IGNORECASE
+        ):
             return "sql"
 
         return None
 
-    def _confidence_from_score(self, best_score: int, second_score: Optional[int]) -> float:
+    def _confidence_from_score(self, best_score: int, second_score: int | None) -> float:
         base = min(0.99, 0.58 + best_score * 0.05)
         if second_score is None:
             return round(base, 2)

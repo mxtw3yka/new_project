@@ -1,28 +1,29 @@
-from aiogram import F, types, Bot, Router
-from states import UserState
+import os
+from zipfile import BadZipFile
+
+from aiogram import Bot, F, Router, types
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
-import os
-from services.code_processor import CodeProcessor
-from context.context_manager import ContextManager
-from utils.splitter import MessageSplitter
-from utils.markdown import escape_markdown_outside_code_blocks
-from feedback.log_feedback import FeedbackLogger
 from aiogram.utils.chat_action import ChatActionSender
-from aiogram.exceptions import TelegramBadRequest
-from zipfile import BadZipFile
-from logger import main_logger
+
+from application.dto.archive_ingestion import ArchiveIngestionCommand
 from application.dto.single_file_ingestion import FileIngestionCommand
+from application.usecase.archive_ingestion_use_case import ArchiveIngestionUseCase
 from application.usecase.file_ingestion_use_case import FileIngestionUseCase
-from keyboard import quick_analysis_keyboard, quick_actions_keyboard
+from context.context_manager import ContextManager
+from keyboard import quick_actions_keyboard, quick_analysis_keyboard
+from logger import main_logger
 from prompts import MODE_HEADERS
 from services.archive_policy import (
     MAX_FILE_SIZE,
     SUPPORTED_ARCHIVE_EXTENSIONS,
     is_supported_single_file,
 )
-from application.dto.archive_ingestion import ArchiveIngestionCommand
-from application.usecase.archive_ingestion_use_case import ArchiveIngestionUseCase
+from services.code_processor import CodeProcessor
+from states import UserState
+from utils.markdown import escape_markdown_outside_code_blocks
+
 router = Router()
 
 
@@ -35,9 +36,15 @@ async def handle_document(
     bot: Bot,
     file_ingestion_use_case: FileIngestionUseCase,
     archive_ingestion_use_case: ArchiveIngestionUseCase,
-):
+) -> None:
+    del code_processor, context_manager
+
     document = message.document
     if not document:
+        return
+
+    if message.from_user is None:
+        await message.answer("❌ Не удалось определить пользователя")
         return
 
     user_id = message.from_user.id
@@ -53,11 +60,21 @@ async def handle_document(
 
     try:
         file_info = await bot.get_file(document.file_id)
+        if not file_info.file_path:
+            await status.edit_text("❌ Не удалось получить путь к файлу")
+            await state.set_state(UserState.waiting_for_file)
+            return
+
         content = await bot.download_file(file_info.file_path)
+        if content is None:
+            await status.edit_text("❌ Не удалось скачать файл")
+            await state.set_state(UserState.waiting_for_file)
+            return
+
         file_bytes = content.read()
 
         if is_supported_single_file(file_name):
-            cmd = FileIngestionCommand(
+            file_cmd = FileIngestionCommand(
                 user_id=user_id,
                 filename=file_name,
                 file_bytes=file_bytes,
@@ -66,65 +83,64 @@ async def handle_document(
             await status.edit_text("⏳ Анализирую файл...")
 
             async with ChatActionSender.typing(bot=bot, chat_id=message.chat.id):
-                result = await file_ingestion_use_case.execute(cmd)
+                file_result = await file_ingestion_use_case.execute(file_cmd)
 
-            if result.kind == "unsupported_file":
+            if file_result.kind == "unsupported_file":
                 await status.edit_text(
-                    result.error_message or "❌ Неподдерживаемый формат файла."
+                    file_result.error_message or "❌ Неподдерживаемый формат файла."
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
-            if result.kind == "unsupported_file_content":
+            if file_result.kind == "unsupported_file_content":
                 await status.edit_text(
-                    result.error_message or "❌ Файл не подходит для текстового анализа."
+                    file_result.error_message or "❌ Файл не подходит для текстового анализа."
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
-            if result.kind == "decode_error":
+            if file_result.kind == "decode_error":
                 await status.edit_text(
-                    result.error_message or "❌ Не удалось прочитать содержимое файла."
+                    file_result.error_message or "❌ Не удалось прочитать содержимое файла."
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
-            if result.kind == "empty_file":
+            if file_result.kind == "empty_file":
+                await status.edit_text(file_result.error_message or "❌ Файл пустой.")
+                await state.set_state(UserState.waiting_for_file)
+                return
+
+            if file_result.kind == "short_file":
                 await status.edit_text(
-                    result.error_message or "❌ Файл пустой."
+                    file_result.error_message or "❌ Файл слишком короткий для анализа."
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
-            if result.kind == "short_file":
+            if file_result.kind == "not_code":
                 await status.edit_text(
-                    result.error_message or "❌ Файл слишком короткий для анализа."
+                    file_result.error_message or "🤔 Файл не похож на технический контент."
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
-            if result.kind == "not_code":
+            if file_result.kind == "summary_error":
                 await status.edit_text(
-                    result.error_message or "🤔 Файл не похож на технический контент."
-                )
-                await state.set_state(UserState.waiting_for_file)
-                return
-
-            if result.kind == "summary_error":
-                await status.edit_text(
-                    result.error_message or "❌ Не удалось подготовить краткий обзор файла."
+                    file_result.error_message
+                    or "❌ Не удалось подготовить краткий обзор файла."
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
             try:
                 await status.edit_text(
-                    f"✅ Файл получен\n\n📊 Краткая сводка:\n{result.summary_text}",
+                    f"✅ Файл получен\n\n📊 Краткая сводка:\n{file_result.summary_text}",
                     parse_mode="Markdown",
                 )
             except TelegramBadRequest:
                 await status.edit_text(
-                    escape_markdown_outside_code_blocks(result.summary_text or ""),
+                    escape_markdown_outside_code_blocks(file_result.summary_text or ""),
                     parse_mode="Markdown",
                 )
 
@@ -135,7 +151,7 @@ async def handle_document(
                 active_file_name=None,
             )
 
-            mode_key = result.mode or "code_review"
+            mode_key = file_result.mode or "code_review"
             text = MODE_HEADERS.get(mode_key, "👇 Что делаем дальше?")
             msg = await message.answer(
                 text,
@@ -145,13 +161,13 @@ async def handle_document(
             await state.update_data(
                 analysis_msg_id=msg.message_id,
                 selected_mode=mode_key,
-                detected_kind=result.detected_kind or "code",
+                detected_kind=file_result.detected_kind or "code",
             )
             await state.set_state(UserState.waiting_for_action)
             return
 
-        elif ext in SUPPORTED_ARCHIVE_EXTENSIONS:
-            cmd = ArchiveIngestionCommand(
+        if ext in SUPPORTED_ARCHIVE_EXTENSIONS:
+            archive_cmd = ArchiveIngestionCommand(
                 file_name=file_name,
                 user_id=user_id,
                 file_bytes=file_bytes,
@@ -160,44 +176,49 @@ async def handle_document(
             await status.edit_text("⏳ Анализирую архив...")
 
             async with ChatActionSender.typing(bot=bot, chat_id=message.chat.id):
-                result = await archive_ingestion_use_case.execute(cmd)
+                archive_result = await archive_ingestion_use_case.execute(archive_cmd)
 
-            if result.kind == "unsupported_archive":
+            if archive_result.kind == "unsupported_archive":
                 await status.edit_text(
-                    result.error_message or "Неподдерживаемый формат архивов"
+                    archive_result.error_message or "Неподдерживаемый формат архивов"
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
-            if result.kind == "empty_archive":
-                await status.edit_text(
-                    result.error_message or "Архив пуст"
-                )
+            if archive_result.kind == "empty_archive":
+                await status.edit_text(archive_result.error_message or "Архив пуст")
                 await state.set_state(UserState.waiting_for_file)
                 return
 
-            if result.kind == "no_valid_code_files":
+            if archive_result.kind == "no_valid_code_files":
                 await status.edit_text(
-                    result.error_message or "В архиве не найдено подходящих технических файлов"
+                    archive_result.error_message
+                    or "В архиве не найдено подходящих технических файлов"
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
             await state.update_data(
-                archive_file=result.files,
+                archive_file=archive_result.files,
                 archive_name=file_name,
-                archive_summaries=result.summaries,
-                active_file_name=result.active_file_name,
+                archive_summaries=archive_result.summaries,
+                active_file_name=archive_result.active_file_name,
             )
 
             try:
                 await status.edit_text(
-                    f"✅️ Архив обработан!\n\n📂 Активный файл: {result.active_file_name}\n\n📊 Краткая сводка:\n{result.active_summary}",
+                    (
+                        "✅️ Архив обработан!\n\n"
+                        f"📂 Активный файл: {archive_result.active_file_name}\n\n"
+                        f"📊 Краткая сводка:\n{archive_result.active_summary}"
+                    ),
                     parse_mode="Markdown",
                 )
             except TelegramBadRequest:
                 safe_text = escape_markdown_outside_code_blocks(
-                    f"✅️ Архив обработан!\n\n📂 Активный файл: {result.active_file_name}\n\n📊 Краткая сводка:\n{result.active_summary or ''}"
+                    "✅️ Архив обработан!\n\n"
+                    f"📂 Активный файл: {archive_result.active_file_name}\n\n"
+                    f"📊 Краткая сводка:\n{archive_result.active_summary or ''}"
                 )
                 await status.edit_text(
                     safe_text,
@@ -213,10 +234,8 @@ async def handle_document(
             await state.set_state(UserState.waiting_for_action)
             return
 
-        else:
-            await status.edit_text("Неподдерживаемый формат файла")
-            await state.set_state(UserState.waiting_for_file)
-            return
+        await status.edit_text("Неподдерживаемый формат файла")
+        await state.set_state(UserState.waiting_for_file)
 
     except BadZipFile:
         await status.edit_text("❌ Файл поврежден или не является ZIP-архивом.")
@@ -226,6 +245,7 @@ async def handle_document(
         await status.edit_text("⚠️ Не удалось обработать файл")
         await state.set_state(UserState.waiting_for_code)
 
+
 @router.message(StateFilter(UserState.waiting_for_file), ~F.document)
-async def handle_non_document_in_file_state(message: types.Message):
+async def handle_non_document_in_file_state(message: types.Message) -> None:
     await message.answer("Отправьте файл с кодом или архив.")

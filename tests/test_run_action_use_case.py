@@ -30,7 +30,7 @@ class FakeCodeProcessor:
     def __init__(self, result=None, exc: Exception | None = None):
         self.result = result or {"success": True, "message": "Готовый ответ"}
         self.exc = exc
-        self.last_call = None
+        self.last_call: dict[str, object] | None = None
 
     async def process(
         self,
@@ -130,9 +130,7 @@ async def test_execute_returns_action_error_when_processor_returns_unsuccessful(
         metadata={"detected_kind": "code"},
     )
     use_case = RunActionUseCase(
-        code_processor=FakeCodeProcessor(
-            result={"success": False, "message": "Ошибка действия"}
-        ),
+        code_processor=FakeCodeProcessor(result={"success": False, "message": "Ошибка действия"}),
         context_manager=FakeContextManager(context=context),
     )
 
@@ -192,9 +190,7 @@ async def test_execute_routes_json_action_to_json_analysis():
         language="json",
         metadata={"detected_kind": "json_data"},
     )
-    processor = FakeCodeProcessor(
-        result={"success": True, "message": "DTO можно построить так-то"}
-    )
+    processor = FakeCodeProcessor(result={"success": True, "message": "DTO можно построить так-то"})
     use_case = RunActionUseCase(
         code_processor=processor,
         context_manager=FakeContextManager(context=context),

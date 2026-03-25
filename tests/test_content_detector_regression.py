@@ -22,7 +22,7 @@ from services.content_detector import ContentDetector
         ),
         (
             "python_traceback",
-            "Traceback (most recent call last):\n  File \"bot.py\", line 10, in <module>\n    main()\nRuntimeError: boom\n",
+            'Traceback (most recent call last):\n  File "bot.py", line 10, in <module>\n    main()\nRuntimeError: boom\n',
             None,
             None,
             "log",

@@ -51,3 +51,12 @@ config/
 .coverage
 htmlcov/
 coverage.xml
+
+
+mypy_cache/
+pytest_cache/
+ruff_cache/
+
+
+dump.rdb
+temp-1058.rdb

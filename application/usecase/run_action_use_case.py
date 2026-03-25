@@ -1,5 +1,5 @@
-from application.dto.run_action import RunActionCommand, RunActionResult
 import prompts
+from application.dto.run_action import RunActionCommand, RunActionResult
 
 
 class RunActionUseCase:

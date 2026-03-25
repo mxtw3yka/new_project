@@ -67,10 +67,7 @@ def test_detect_json_config(detector):
 
 
 def test_detect_log(detector):
-    text = (
-        "2026-03-17 18:28:14 - bot - INFO - start\n"
-        "2026-03-17 18:28:15 - bot - ERROR - failed\n"
-    )
+    text = "2026-03-17 18:28:14 - bot - INFO - start\n2026-03-17 18:28:15 - bot - ERROR - failed\n"
 
     result = detector.detect(text, filename="app.log")
 
@@ -134,12 +131,7 @@ def test_code_not_confused_with_config(detector):
 
 
 def test_detect_yaml_config_with_comments(detector):
-    text = (
-        "# app config\n"
-        "host: localhost\n"
-        "port: 5432\n"
-        "debug: true\n"
-    )
+    text = "# app config\nhost: localhost\nport: 5432\ndebug: true\n"
 
     result = detector.detect(text, filename="config.yaml")
 
@@ -149,11 +141,7 @@ def test_detect_yaml_config_with_comments(detector):
 
 
 def test_detect_dotenv_config(detector):
-    text = (
-        "DEBUG=true\n"
-        "SECRET_KEY=abc123\n"
-        "DATABASE_URL=postgres://localhost/db\n"
-    )
+    text = "DEBUG=true\nSECRET_KEY=abc123\nDATABASE_URL=postgres://localhost/db\n"
 
     result = detector.detect(text, filename=".env")
 
@@ -163,13 +151,7 @@ def test_detect_dotenv_config(detector):
 
 
 def test_detect_markdown_with_fenced_python_code_as_code(detector):
-    text = (
-        "Ниже пример функции:\n\n"
-        "```python\n"
-        "def hello():\n"
-        "    return 'world'\n"
-        "```\n"
-    )
+    text = "Ниже пример функции:\n\n```python\ndef hello():\n    return 'world'\n```\n"
 
     result = detector.detect(text)
 

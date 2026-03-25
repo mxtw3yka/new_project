@@ -7,12 +7,14 @@ DOWNLOAD_STATE_KEY = "downloadable_full_responses"
 
 def build_full_response_download_kb(download_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[[
-            InlineKeyboardButton(
-                text="⬇️ Скачать ответ",
-                callback_data=f"download_full_response:{download_id}",
-            )
-        ]]
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="⬇️ Скачать ответ",
+                    callback_data=f"download_full_response:{download_id}",
+                )
+            ]
+        ]
     )
 
 
@@ -47,6 +49,10 @@ async def handle_full_response_download_callback(
     callback: types.CallbackQuery,
     state: FSMContext,
 ) -> None:
+    if not callback.data:
+        await callback.answer("Некорректный запрос", show_alert=True)
+        return
+
     download_id = callback.data.split(":", 1)[1]
 
     data = await state.get_data()
@@ -64,6 +70,10 @@ async def handle_full_response_download_callback(
 
     if not item:
         await callback.answer("Файл больше недоступен", show_alert=True)
+        return
+
+    if callback.message is None:
+        await callback.answer("Не удалось отправить файл", show_alert=True)
         return
 
     document = BufferedInputFile(

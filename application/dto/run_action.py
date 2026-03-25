@@ -9,10 +9,12 @@ RunActionKind = Literal[
     "action_ok",
 ]
 
+
 @dataclass(slots=True)
 class RunActionCommand:
     user_id: int
     action_key: str
+
 
 @dataclass(slots=True)
 class RunActionResult:

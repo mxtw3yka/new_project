@@ -67,9 +67,7 @@ class FileIngestionUseCase:
         self.context_manager = context_manager
         self.content_detector = content_detector
         self.file_content_service = file_content_service or FileContentService()
-        self.language_detection_service = (
-            language_detection_service or LanguageDetectionService()
-        )
+        self.language_detection_service = language_detection_service or LanguageDetectionService()
 
         # Оставлено для обратной совместимости:
         # если кто-то явно передал кастомный набор расширений — используем его.

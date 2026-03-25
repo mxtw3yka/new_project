@@ -1,8 +1,11 @@
-import pytest
 import asyncio
 from datetime import timedelta
+
+import pytest
 from fakeredis.aioredis import FakeRedis
+
 from context.context_manager import ContextManager
+
 
 @pytest.fixture
 async def redis_client():
@@ -10,23 +13,20 @@ async def redis_client():
     yield client
     await client.flushall()
 
+
 @pytest.mark.asyncio
 async def test_save_and_get_context(redis_client):
     cm = ContextManager(redis_client)
     test_code = "def test(): pass"
 
-    await cm.save_context(
-        user_id=123,
-        code=test_code,
-        mode="Ревью Кода",
-        language="python"
-    )
+    await cm.save_context(user_id=123, code=test_code, mode="Ревью Кода", language="python")
 
     context = await cm.get_context(123)
     assert context is not None
     assert context.code == test_code
     assert context.mode == "Ревью Кода"
     assert context.language == "python"
+
 
 @pytest.mark.asyncio
 async def test_context_expiration(redis_client):
@@ -43,6 +43,7 @@ async def test_context_expiration(redis_client):
     context2 = await cm.get_context(123)
     assert context2 is None
 
+
 @pytest.mark.asyncio
 async def test_clear_context(redis_client):
     cm = ContextManager(redis_client)
@@ -52,6 +53,7 @@ async def test_clear_context(redis_client):
 
     context = await cm.get_context(123)
     assert context is None
+
 
 def test_detect_language(redis_client):
     cm = ContextManager(redis_client)
@@ -68,6 +70,7 @@ def test_detect_language(redis_client):
     for code, expected_lang in test_cases:
         result = cm._detect_language(code)
         assert result == expected_lang, f"Failed for: {code[:30]}..."
+
 
 @pytest.mark.asyncio
 async def test_concurrent_access(redis_client):

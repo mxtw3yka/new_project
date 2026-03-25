@@ -1,5 +1,7 @@
 from types import SimpleNamespace
+
 import pytest
+
 from routers import my_code as my_code_module
 
 
@@ -200,7 +202,9 @@ async def test_switch_file_from_archive_updates_detection_metadata(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_switch_file_from_archive_uses_language_fallback_when_detector_has_no_hint(monkeypatch):
+async def test_switch_file_from_archive_uses_language_fallback_when_detector_has_no_hint(
+    monkeypatch,
+):
     detector = FakeDetector(
         FakeDetection(
             kind="code",
