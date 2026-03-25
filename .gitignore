@@ -1,62 +1,45 @@
-# Кэш Python
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
+*.pyo
+*.pyd
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
 
-# Логи
-logs/
-*.log
-log/
-bot_2026-01-26.log
-errors.log
-requests.log
-
-# Системные файлы
-.DS_Store
-Thumbs.db
-
-# IDE файлы
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# Временные файлы
-*.tmp
-*.temp
-
-# Виртуальные окружения
+# Virtual environments
+.venv/
 venv/
 env/
-.venv/
-ENV/
-env.bak/
-.venv.bak/
 
-# Папка .obsidian (обычно содержит конфигурационные файлы Obsidian)
-.obsidian/
-
-# Временные файлы или файлы изображений, которые не нужно хранить в репозитории
-Pasted image*
-
-# Конкретные файлы Markdown (если они временные или не нужны)
-Добро пожаловать.md
-создайте ссылку.md
-
-bot/
+# Environment / secrets
 .env
+.env.*
+!.env.example
 
-config/
+# Logs
+logs/
+*.log
 
-.coverage
-htmlcov/
-coverage.xml
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
 
-
-mypy_cache/
-pytest_cache/
-ruff_cache/
-
-
+# Redis / local runtime artifacts
 dump.rdb
-temp-1058.rdb
+temp-*.rdb
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Local uploads / temp files
+tmp/
+temp/
