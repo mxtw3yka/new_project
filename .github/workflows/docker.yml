@@ -2,7 +2,8 @@ name: Docker Build
 
 on:
   push:
-    branches: [main, master, develop]
+    branches: 
+      - '**'
   pull_request:
 
 jobs:
