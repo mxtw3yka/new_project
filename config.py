@@ -6,7 +6,13 @@ from functools import lru_cache
 
 from dotenv import load_dotenv
 
-load_dotenv()
+app_env = os.getenv("APP_ENV", "local")
+
+load_dotenv(".env")
+if app_env == "docker":
+    load_dotenv(".env.docker", override=True)
+else:
+    load_dotenv(".env.local", override=True)
 
 
 @dataclass(slots=True)
@@ -31,7 +37,7 @@ class BotConfig:
     proxy_url: str | None
 
     @classmethod
-    def from_env(cls) -> BotConfig:
+    def from_env(cls):
         token = os.getenv("BOT_TOKEN")
         if not token:
             raise ValueError("BOT_TOKEN не найден в переменных окружения")

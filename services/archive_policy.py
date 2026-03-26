@@ -2,6 +2,31 @@ from pathlib import Path
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
 
+MAX_ARCHIVE_FILE_COUNT = 25
+MAX_ACCEPTED_ARCHIVE_FILE_COUNT = 12
+MAX_ARCHIVE_TOTAL_TEXT_CHARS = 60_000
+MIN_ARCHIVE_TEXT_CHARS = 20
+MAX_ARCHIVE_TEXT_CHARS = 12_000
+MAX_AUTO_SUMMARY_FILES = 1
+
+SKIP_ARCHIVE_FILENAMES = {
+    ".ds_store",
+    "thumbs.db",
+}
+
+SKIP_ARCHIVE_DIR_NAMES = {
+    "__macosx",
+    ".git",
+    "__pycache__",
+    "node_modules",
+    "venv",
+    ".venv",
+    ".pytest_cache",
+    "dist",
+    "build",
+    ".idea",
+}
+
 SUPPORTED_TEXT_EXTENSIONS = {
     "py",
     "js",

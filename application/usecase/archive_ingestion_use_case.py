@@ -1,3 +1,5 @@
+import asyncio
+from dataclasses import dataclass
 from io import BytesIO
 
 from application.dto.archive_ingestion import (
@@ -5,10 +7,28 @@ from application.dto.archive_ingestion import (
     ArchiveIngestionCommand,
     ArchiveIngestionResult,
 )
+from application.dto.archive_member_policy import ArchiveMemberPolicyCommand
 from services.archive_extractor_service import ArchiveExtractorService
-from services.archive_policy import get_archive_extension, is_supported_archive
+from services.archive_ingestion_policy_service import ArchiveIngestionPolicyService
+from services.archive_policy import (
+    MAX_ACCEPTED_ARCHIVE_FILE_COUNT,
+    MAX_ARCHIVE_FILE_COUNT,
+    MAX_ARCHIVE_TOTAL_TEXT_CHARS,
+    get_archive_extension,
+    is_supported_archive,
+)
 from services.content_detector import DetectionResult
 from services.language_detection_service import LanguageDetectionService
+from services.summary_cache_service import SummaryCacheService
+
+
+@dataclass(slots=True)
+class _PreparedValidFile:
+    index: int
+    name: str
+    content: str
+    detection: DetectionResult
+    language: str
 
 
 class ArchiveIngestionUseCase:
@@ -24,11 +44,24 @@ class ArchiveIngestionUseCase:
         max_file_size: int | None = None,
         archive_extractor_service: ArchiveExtractorService | None = None,
         language_detection_service: LanguageDetectionService | None = None,
+        archive_ingestion_policy_service: ArchiveIngestionPolicyService | None = None,
+        summary_cache_service: SummaryCacheService | None = None,
+        max_archive_file_count: int = MAX_ARCHIVE_FILE_COUNT,
+        max_accepted_archive_file_count: int = MAX_ACCEPTED_ARCHIVE_FILE_COUNT,
+        max_archive_total_text_chars: int = MAX_ARCHIVE_TOTAL_TEXT_CHARS,
+        max_auto_summary_files: int = 1,
+        max_concurrent_summaries: int = 3,
     ):
         self.code_processor = code_processor
         self.context_manager = context_manager
         self.content_detector = content_detector
-        self.language_detection_service = language_detection_service or LanguageDetectionService()
+        self.language_detection_service = (
+            language_detection_service or LanguageDetectionService()
+        )
+        self.archive_ingestion_policy_service = (
+            archive_ingestion_policy_service or ArchiveIngestionPolicyService()
+        )
+        self.summary_cache_service = summary_cache_service
         self.archive_extractor_service = archive_extractor_service or ArchiveExtractorService(
             max_file_size=max_file_size or ArchiveExtractorService().max_file_size
         )
@@ -42,6 +75,12 @@ class ArchiveIngestionUseCase:
             else None
         )
         self.supported_extensions = supported_extensions
+
+        self.max_archive_file_count = max_archive_file_count
+        self.max_accepted_archive_file_count = max_accepted_archive_file_count
+        self.max_archive_total_text_chars = max_archive_total_text_chars
+        self.max_auto_summary_files = max(1, max_auto_summary_files)
+        self.max_concurrent_summaries = max(1, max_concurrent_summaries)
 
     async def execute(self, cmd: ArchiveIngestionCommand) -> ArchiveIngestionResult:
         file_name = (cmd.file_name or "").strip()
@@ -59,14 +98,86 @@ class ArchiveIngestionUseCase:
             return ArchiveIngestionResult(
                 kind="empty_archive",
                 error_message="Архив пуст",
+                file_count=0,
+                accepted_file_count=0,
+                total_text_chars=0,
+            )
+
+        if len(files) > self.max_archive_file_count:
+            return ArchiveIngestionResult(
+                kind="too_many_files",
+                error_message=(
+                    f"В архиве слишком много файлов: {len(files)}. "
+                    f"Лимит: {self.max_archive_file_count}."
+                ),
+                file_count=len(files),
+                accepted_file_count=0,
+                total_text_chars=0,
+                limit_value=self.max_archive_file_count,
             )
 
         summaries: dict[str, ArchiveFileSummary] = {}
-        valid_files: list[tuple[str, str, DetectionResult, str]] = []
+        valid_files: list[_PreparedValidFile] = []
 
-        for file_item in files:
+        accepted_file_count = 0
+        total_text_chars = 0
+
+        for index, file_item in enumerate(files):
             name, raw_content = self._normalize_extracted_file(file_item)
-            content = (raw_content or "").strip()
+
+            policy_result = self.archive_ingestion_policy_service.evaluate_member(
+                ArchiveMemberPolicyCommand(
+                    name=name,
+                    content=raw_content,
+                )
+            )
+
+            if policy_result.action == "skip":
+                summaries[policy_result.normalized_name] = {
+                    "summary": self._map_skip_reason_to_summary(policy_result.reason),
+                    "language": None,
+                    "code_len": policy_result.content_len,
+                    "detected_kind": None,
+                    "is_skipped": True,
+                    "skip_reason": policy_result.reason,
+                }
+                continue
+
+            accepted_file_count += 1
+            if accepted_file_count > self.max_accepted_archive_file_count:
+                return ArchiveIngestionResult(
+                    kind="too_many_accepted_files",
+                    error_message=(
+                        "После фильтрации осталось слишком много файлов: "
+                        f"{accepted_file_count}. "
+                        f"Лимит: {self.max_accepted_archive_file_count}."
+                    ),
+                    file_count=len(files),
+                    accepted_file_count=accepted_file_count,
+                    total_text_chars=total_text_chars,
+                    limit_value=self.max_accepted_archive_file_count,
+                    summaries=summaries,
+                )
+
+            name = policy_result.normalized_name
+            content = policy_result.normalized_content
+
+            projected_total = total_text_chars + len(content)
+            if projected_total > self.max_archive_total_text_chars:
+                return ArchiveIngestionResult(
+                    kind="archive_too_large",
+                    error_message=(
+                        "Суммарный объем текста в архиве слишком большой: "
+                        f"{projected_total} символов. "
+                        f"Лимит: {self.max_archive_total_text_chars}."
+                    ),
+                    file_count=len(files),
+                    accepted_file_count=accepted_file_count,
+                    total_text_chars=projected_total,
+                    limit_value=self.max_archive_total_text_chars,
+                    summaries=summaries,
+                )
+            total_text_chars = projected_total
 
             detection = self._detect_content(content, filename=name)
 
@@ -76,15 +187,10 @@ class ArchiveIngestionUseCase:
                     "language": None,
                     "code_len": 0,
                     "detected_kind": detection.kind,
-                }
-                continue
-
-            if len(content) < 20:
-                summaries[name] = {
-                    "summary": "Контент слишком короткий для анализа.",
-                    "language": None,
-                    "code_len": len(content),
-                    "detected_kind": detection.kind,
+                    "detected_confidence": detection.confidence,
+                    "detected_reasons": detection.reasons,
+                    "is_skipped": True,
+                    "skip_reason": "empty_content",
                 }
                 continue
 
@@ -94,6 +200,10 @@ class ArchiveIngestionUseCase:
                     "language": None,
                     "code_len": len(content),
                     "detected_kind": detection.kind,
+                    "detected_confidence": detection.confidence,
+                    "detected_reasons": detection.reasons,
+                    "is_skipped": True,
+                    "skip_reason": detection.kind,
                 }
                 continue
 
@@ -103,61 +213,100 @@ class ArchiveIngestionUseCase:
                 or "text"
             )
 
-            summary_result = await self._quick_summary(
-                code=content,
-                language=language,
-                detected_kind=detection.kind,
+            valid_files.append(
+                _PreparedValidFile(
+                    index=index,
+                    name=name,
+                    content=content,
+                    detection=detection,
+                    language=language,
+                )
             )
-
-            if summary_result["success"]:
-                summaries[name] = {
-                    "summary": summary_result["message"],
-                    "language": language,
-                    "code_len": len(content),
-                    "detected_kind": detection.kind,
-                    "detected_confidence": detection.confidence,
-                    "detected_reasons": detection.reasons,
-                }
-                valid_files.append((name, content, detection, language))
-            else:
-                summaries[name] = {
-                    "summary": "⚠️ Не удалось подготовить краткий обзор файла",
-                    "language": language,
-                    "code_len": len(content),
-                    "detected_kind": detection.kind,
-                    "detected_confidence": detection.confidence,
-                    "detected_reasons": detection.reasons,
-                }
 
         if not valid_files:
             return ArchiveIngestionResult(
                 kind="no_valid_code_files",
                 error_message="В архиве не найдено подходящих технических файлов",
+                file_count=len(files),
+                accepted_file_count=accepted_file_count,
+                total_text_chars=total_text_chars,
+                summaries=summaries,
             )
 
-        first_name, first_content, first_detection, first_language = valid_files[0]
+        auto_summary_files = valid_files[: self.max_auto_summary_files]
+        passive_files = valid_files[self.max_auto_summary_files :]
+
+        summarized_results = await self._build_summaries_for_files(auto_summary_files)
+
+        for prepared, summary_text in summarized_results:
+            summaries[prepared.name] = {
+                "summary": summary_text,
+                "language": prepared.language,
+                "code_len": len(prepared.content),
+                "detected_kind": prepared.detection.kind,
+                "detected_confidence": prepared.detection.confidence,
+                "detected_reasons": prepared.detection.reasons,
+            }
+
+        for prepared in passive_files:
+            summaries[prepared.name] = {
+                "summary": self._build_non_primary_file_message(),
+                "language": prepared.language,
+                "code_len": len(prepared.content),
+                "detected_kind": prepared.detection.kind,
+                "detected_confidence": prepared.detection.confidence,
+                "detected_reasons": prepared.detection.reasons,
+            }
+
+        first_file = valid_files[0]
 
         await self.context_manager.save_context(
             user_id=cmd.user_id,
-            code=first_content,
+            code=first_file.content,
             mode=None,
-            language=first_language,
+            language=first_file.language,
             is_from_file=True,
             metadata={
-                "source_file": first_name,
-                "detected_kind": first_detection.kind,
-                "detected_confidence": first_detection.confidence,
-                "detected_reasons": first_detection.reasons,
+                "source_file": first_file.name,
+                "detected_kind": first_file.detection.kind,
+                "detected_confidence": first_file.detection.confidence,
+                "detected_reasons": first_file.detection.reasons,
             },
         )
 
         return ArchiveIngestionResult(
             kind="archive_ok",
-            active_file_name=first_name,
-            active_summary=summaries[first_name]["summary"],
+            active_file_name=first_file.name,
+            active_summary=summaries[first_file.name]["summary"],
             summaries=summaries,
-            files=[(name, content) for name, content, _, _ in valid_files[:20]],
+            files=[(item.name, item.content) for item in valid_files[:20]],
+            file_count=len(files),
+            accepted_file_count=accepted_file_count,
+            total_text_chars=total_text_chars,
         )
+
+    async def _build_summaries_for_files(
+        self,
+        files: list[_PreparedValidFile],
+    ) -> list[tuple[_PreparedValidFile, str]]:
+        if not files:
+            return []
+
+        semaphore = asyncio.Semaphore(self.max_concurrent_summaries)
+
+        async def run_one(item: _PreparedValidFile) -> tuple[_PreparedValidFile, str]:
+            print(f"[QUEUE] {item.name}")
+            async with semaphore:
+                print(f"[START] {item.name}")
+                summary_text = await self._build_summary_with_cache(
+                    content=item.content,
+                    language=item.language,
+                    detected_kind=item.detection.kind,
+                )
+                print(f"[END] {item.name}")
+                return item, summary_text
+
+        return await asyncio.gather(*(run_one(item) for item in files))
 
     def _detect_content(self, text: str, filename: str):
         try:
@@ -183,6 +332,62 @@ class ArchiveIngestionUseCase:
                 code=code,
                 language=language,
             )
+
+    async def _build_summary_with_cache(
+        self,
+        *,
+        content: str,
+        language: str,
+        detected_kind: str,
+    ) -> str:
+        if self.summary_cache_service is not None:
+            cached_summary = await self.summary_cache_service.get_summary(
+                content=content,
+                language=language,
+                detected_kind=detected_kind,
+            )
+            if cached_summary is not None:
+                return cached_summary
+
+        try:
+            summary_result = await self._quick_summary(
+                code=content,
+                language=language,
+                detected_kind=detected_kind,
+            )
+        except Exception:
+            summary_result = {"success": False, "message": None}
+
+        if summary_result.get("success"):
+            summary_text = summary_result["message"]
+            if self.summary_cache_service is not None:
+                await self.summary_cache_service.set_summary(
+                    content=content,
+                    language=language,
+                    detected_kind=detected_kind,
+                    summary=summary_text,
+                )
+            return summary_text
+
+        return "⚠️ Не удалось подготовить краткий обзор файла"
+
+    def _build_non_primary_file_message(self) -> str:
+        return (
+            "⏭️ Краткий обзор автоматически строится только для первых "
+            "валидных файлов архива. Этот файл доступен для ручного "
+            "выбора и дальнейшего анализа."
+        )
+
+    def _map_skip_reason_to_summary(self, reason: str | None) -> str:
+        mapping = {
+            "garbage_path": "Системный или мусорный файл — пропущен.",
+            "empty_content": "Пустой файл.",
+            "short_content": "Контент слишком короткий для анализа.",
+            "too_large": "Файл слишком большой для анализа.",
+            "binary_like": "Файл похож на бинарный или поврежденный текст.",
+            "unsupported_extension": "Неподдерживаемый тип файла.",
+        }
+        return mapping.get(reason or "", "Файл пропущен.")
 
     def _normalize_extracted_file(self, item) -> tuple[str, str]:
         if isinstance(item, tuple) and len(item) >= 2:

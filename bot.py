@@ -17,9 +17,11 @@ from context.context_manager import ContextManager
 from feedback.log_feedback import FeedbackLogger
 from logger import error_logger, main_logger
 from routers import analysis_flow, feedback_flow, file_flow, mode_flow, my_code, start_menu
+from services.archive_ingestion_policy_service import ArchiveIngestionPolicyService
 from services.code_processor import CodeProcessor
 from services.content_detector import ContentDetector
 from services.exeptions import AppError
+from services.summary_cache_service import SummaryCacheService
 from utils.splitter import MessageSplitter
 
 redis_url = f"redis://{config.redis_host}:{config.redis_port}/{config.redis_db}"
@@ -36,6 +38,12 @@ dp.include_router(my_code.router)
 dp.include_router(file_flow.router)
 dp.include_router(analysis_flow.router)
 dp.include_router(feedback_flow.router)
+archive_ingestion_policy_service = ArchiveIngestionPolicyService()
+summary_cache_service = SummaryCacheService(
+    redis_client=redis_client,
+    cache_prefix=config.cache_prefix,
+    cache_ttl=config.cache_ttl,
+)
 code_processor = CodeProcessor(logger=main_logger, redis_client=redis_client)
 context_manager = ContextManager(redis_client)
 feedback_logger = FeedbackLogger()
@@ -58,6 +66,8 @@ archive_ingestion_use_case = ArchiveIngestionUseCase(
     code_processor=code_processor,
     context_manager=context_manager,
     content_detector=content_detector,
+    archive_ingestion_policy_service=archive_ingestion_policy_service,
+    summary_cache_service=summary_cache_service,
 )
 class ServicesMiddleware(BaseMiddleware):
     async def __call__(

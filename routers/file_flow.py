@@ -186,7 +186,9 @@ async def handle_document(
                 return
 
             if archive_result.kind == "empty_archive":
-                await status.edit_text(archive_result.error_message or "Архив пуст")
+                await status.edit_text(
+                    archive_result.error_message or "Архив пуст"
+                )
                 await state.set_state(UserState.waiting_for_file)
                 return
 
@@ -194,6 +196,30 @@ async def handle_document(
                 await status.edit_text(
                     archive_result.error_message
                     or "В архиве не найдено подходящих технических файлов"
+                )
+                await state.set_state(UserState.waiting_for_file)
+                return
+
+            if archive_result.kind == "too_many_files":
+                await status.edit_text(
+                    archive_result.error_message
+                    or "В архиве слишком много файлов."
+                )
+                await state.set_state(UserState.waiting_for_file)
+                return
+
+            if archive_result.kind == "too_many_accepted_files":
+                await status.edit_text(
+                    archive_result.error_message
+                    or "После фильтрации осталось слишком много файлов для анализа."
+                )
+                await state.set_state(UserState.waiting_for_file)
+                return
+
+            if archive_result.kind == "archive_too_large":
+                await status.edit_text(
+                    archive_result.error_message
+                    or "Суммарный объем текста в архиве слишком большой."
                 )
                 await state.set_state(UserState.waiting_for_file)
                 return

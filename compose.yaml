@@ -12,7 +12,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     volumes:
       - redis_data:/data
-
+    ports:
+      - '6380:6379'
   bot:
     build:
       context: .
