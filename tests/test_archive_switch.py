@@ -196,7 +196,7 @@ async def test_switch_file_from_archive_updates_detection_metadata(monkeypatch):
     assert state.data["detected_kind"] == "config"
 
     assert callback.answer_calls[-1] == {
-        "text": "Выбран файл: config.json",
+        "text": "Открыл: config.json",
         "show_alert": False,
     }
 
@@ -261,7 +261,7 @@ async def test_switch_file_from_archive_uses_language_fallback_when_detector_has
         }
     ]
 
-    assert callback.answer_calls[-1]["text"] == "Выбран файл: main.py"
+    assert callback.answer_calls[-1]["text"] == "Открыл: main.py"
 
 
 @pytest.mark.asyncio
@@ -301,7 +301,7 @@ async def test_switch_file_from_archive_invalid_index_shows_alert(monkeypatch):
 
     assert callback.answer_calls == [
         {
-            "text": "Файл не найден",
+            "text": "Не удалось открыть файл из арихва",
             "show_alert": True,
         }
     ]

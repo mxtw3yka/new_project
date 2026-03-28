@@ -111,14 +111,14 @@ async def switch_file_from_archive(
     archive_name = data.get("archive_name")
 
     if not files or not archive_name:
-        await c.answer("Архив не найден", show_alert=True)
+        await c.answer("Архив уже не активен", show_alert=True)
         return
 
     try:
         idx = int(callback_data.split(":", 1)[1])
         selected_name, selected_code = files[idx]
     except (ValueError, IndexError):
-        await c.answer("Файл не найден", show_alert=True)
+        await c.answer("Не удалось открыть файл из арихва", show_alert=True)
         return
 
     current_context = await context_manager.get_context(user.id)
@@ -189,7 +189,7 @@ async def switch_file_from_archive(
         active_file_name=selected_name,
         detected_kind=detection.kind,
     )
-    await c.answer(f"Выбран файл: {selected_name}")
+    await c.answer(f"Открыл: {selected_name}")
 
 
 @router.callback_query(F.data == "clear_code")
@@ -236,7 +236,7 @@ async def clear_code_cb(
     if last_download_message_id:
         await state.update_data(last_download_message_id=last_download_message_id)
 
-    await c.answer("✅ Контекст очищен!", show_alert=False)
+    await c.answer("✅ Контекст очищен", show_alert=False)
 
     if user.last_name:
         username = f"{user.first_name} {user.last_name}"

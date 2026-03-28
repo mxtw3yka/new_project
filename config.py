@@ -36,6 +36,8 @@ class BotConfig:
 
     proxy_url: str | None
 
+    limits_enabled: bool
+
     @classmethod
     def from_env(cls):
         token = os.getenv("BOT_TOKEN")
@@ -76,6 +78,7 @@ class BotConfig:
             cache_prefix=os.getenv("CACHE_PREFIX", "llm_cache"),
             llm_timeout=int(os.getenv("LLM_TIMEOUT", "300")),
             proxy_url=os.getenv("PROXY_URL") or None,
+            limits_enabled = os.getenv("LIMITS_ENABLED", "true").lower() == "true"
         )
 
 

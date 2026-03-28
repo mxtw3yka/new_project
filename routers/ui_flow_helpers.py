@@ -99,22 +99,26 @@ def build_my_code_text(
     mode_title = prompts.get_mode_title_by_key(context.mode) if context.mode else "Не выбран"
     preview = build_code_preview(context.code, max_len=preview_len)
     text_parts = [
-        "📁 Мой код\n",
+        "📁 Текущий контекст\n",
         f"*Режим*: {mode_title}",
-        f"*Язык*: {context.language or 'Не определен'}",
-        f"*Длина*: {len(context.code)} симв.",
-        f"*Сохранен*: {context.timestamp.strftime('%H:%M:%S')}",
+        f"*Язык*: {context.language or 'Не определён'}",
+        f"*Объём*: {len(context.code)} символов",
+        f"*Сохранён*: {context.timestamp.strftime('%H:%M:%S')}",
     ]
+
     if context.is_from_file:
         source_file_name = get_current_source(context)
         if source_file_name and archive_name:
             text_parts.append(f"*Архив*: {archive_name}")
-            text_parts.append(f"*Источник*: {source_file_name}")
+            text_parts.append(f"*Открыт файл*: {source_file_name}")
         elif source_file_name:
-            text_parts.append(f"*Источник*: {source_file_name}")
+            text_parts.append(f"*Файл*: {source_file_name}")
         else:
-            text_parts.append("*Источник*: из файла")
+            text_parts.append("*Источник*: файл")
     else:
-        text_parts.append("*Источник*: из сообщения")
+        text_parts.append("*Источник*: сообщение")
+
+    text_parts.append("")
+    text_parts.append("*Фрагмент:*")
     text_parts.append(f"```\n{preview}\n```")
     return "\n".join(text_parts)

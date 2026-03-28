@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 
 from aiogram import Bot, F, Router, types
 from aiogram.exceptions import TelegramBadRequest
@@ -7,8 +8,10 @@ from aiogram.fsm.context import FSMContext
 from aiogram.utils.chat_action import ChatActionSender
 
 import prompts
+from application.dto.profile_history import HistoryEntry
 from application.usecase.run_action_use_case import RunActionCommand, RunActionUseCase
 from application.usecase.text_submit_usecase import SubmitTextCommand, SubmitTextUseCase
+from config import BotConfig
 from context.context_manager import ContextManager
 from keyboard import feedback_kb, main_menu, quick_actions_keyboard
 from prompts import FOLLOWUP_HEADERS, MODE_HEADERS
@@ -32,6 +35,8 @@ from routers.ui_flow_helpers import (
     merge_inline_keyboards,
     start_callback_status,
 )
+from services.profile_history_store import ProfileHistoryStore
+from services.request_limits_store import RequestLimitsStore
 from states import UserState
 from utils.download import (
     build_full_response_download_kb,
@@ -42,6 +47,73 @@ from utils.markdown import escape_markdown_outside_code_blocks
 from utils.splitter import MessageSplitter
 
 router = Router()
+
+
+def build_history_source_label(
+    *,
+    archive_name: str | None,
+    active_file_name: str | None,
+    source_file: str | None,
+    is_from_file: bool,
+) -> tuple[str, str]:
+    if archive_name and active_file_name:
+        return "archive", f"{archive_name} → {active_file_name}"
+
+    if is_from_file and source_file:
+        return "file", source_file
+
+    if is_from_file:
+        return "file", "Файл"
+
+    return "text", "Сообщение"
+
+
+async def save_history_entry(
+    *,
+    user_id: int,
+    state: FSMContext,
+    context_manager: ContextManager,
+    profile_history_store: ProfileHistoryStore,
+    mode_key: str,
+    action_key: str,
+    action_title: str,
+    preview_text: str,
+    response_text: str,
+) -> None:
+    try:
+        data = await state.get_data()
+        context = await context_manager.get_context(user_id)
+
+        source_file = None
+        is_from_file = False
+        if context is not None:
+            metadata = context.metadata or {}
+            source_file = metadata.get("source_file")
+            is_from_file = context.is_from_file
+
+        source_kind, source_label = build_history_source_label(
+            archive_name=data.get("archive_name"),
+            active_file_name=data.get("active_file_name"),
+            source_file=source_file,
+            is_from_file=is_from_file,
+        )
+
+        entry = HistoryEntry(
+            entry_id=uuid.uuid4().hex[:12],
+            created_at=datetime.now(),
+            mode_key=mode_key,
+            action_key=action_key,
+            action_title=action_title,
+            source_kind=source_kind,
+            source_label=source_label,
+            preview_text=(preview_text or "").strip(),
+            response_text=response_text or "",
+        )
+
+        await profile_history_store.append(user_id, entry)
+    except Exception:
+        # История не должна ломать основной flow анализа.
+        pass
 
 
 @router.message(StateFilter(UserState.waiting_for_code), F.text, ~F.text.startswith("/"))
@@ -283,10 +355,16 @@ async def process_quick_action(
     bot: Bot,
     run_action_use_case: RunActionUseCase,
     message_splitter: MessageSplitter,
-):
+    context_manager: ContextManager,
+    profile_history_store: ProfileHistoryStore,
+    request_limits_store: RequestLimitsStore,
+    config: BotConfig,
+):  
     msg = require_callback_message(c)
     user = require_user(c.from_user)
     callback_data = require_callback_data(c)
+    is_admin = user.id in config.admin_ids
+    limits_active = config.limits_enabled and not is_admin
 
     data = await state.get_data()
 
@@ -310,12 +388,25 @@ async def process_quick_action(
 
     _, action_key = callback_data.split(":", 1)
 
+    status = await start_callback_status(c, state, "⏳ Выполняю...")
+
+    if limits_active:
+        limit_info = await request_limits_store.get_info(user.id)
+        if limit_info.remaining <= 0:
+            reset_time = limit_info.reset_at.strftime("%d.%m %H:%M")
+            await status.edit_text(
+                "💳 Лимит запросов на сегодня исчерпан.\n\n"
+                "Тариф: Free\n"
+                f"Использовано: {limit_info.used} / {limit_info.limit}\n"
+                f"Сброс: {reset_time}\n\n"
+                "Попробуйте позже или загляните в раздел подписки в профиле."
+            )
+            return
+
     cmd = RunActionCommand(
         user_id=user.id,
         action_key=action_key,
     )
-
-    status = await start_callback_status(c, state, "⏳ Выполняю...")
 
     async with ChatActionSender.typing(bot=bot, chat_id=msg.chat.id):
         result = await run_action_use_case.execute(cmd)
@@ -380,6 +471,20 @@ async def process_quick_action(
         )
 
         preview = build_response_preview(response_text)
+
+        await save_history_entry(
+            user_id=user.id,
+            state=state,
+            context_manager=context_manager,
+            profile_history_store=profile_history_store,
+            mode_key=mode_key,
+            action_key=action_key,
+            action_title=button_text,
+            preview_text=preview,
+            response_text=response_text,
+        )
+        if limits_active:
+            await request_limits_store.consume(user.id)
 
         safe_mode_md = escape_markdown_text(safe_mode)
         safe_action_md = escape_markdown_text(safe_action)
@@ -465,6 +570,22 @@ async def process_quick_action(
                 escape_markdown_outside_code_blocks(text_part),
                 parse_mode="Markdown",
             )
+
+    preview = build_response_preview(response_text)
+
+    await save_history_entry(
+        user_id=user.id,
+        state=state,
+        context_manager=context_manager,
+        profile_history_store=profile_history_store,
+        mode_key=mode_key,
+        action_key=action_key,
+        action_title=button_text,
+        preview_text=preview,
+        response_text=response_text,
+    )
+    if limits_active:
+        await request_limits_store.consume(user.id)
 
     if last_msg is not None and hasattr(last_msg, "message_id") and hasattr(last_msg, "edit_reply_markup"):
         try:

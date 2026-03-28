@@ -232,19 +232,30 @@ async def handle_document(
             )
 
             try:
-                await status.edit_text(
-                    (
-                        "✅️ Архив обработан!\n\n"
-                        f"📂 Активный файл: {archive_result.active_file_name}\n\n"
-                        f"📊 Краткая сводка:\n{archive_result.active_summary}"
-                    ),
+                total_files = archive_result.file_count or 0
+                summaries = archive_result.summaries or {}
+                skipped_files = sum(1 for item in summaries.values() if item.get("is_skipped"))
+                ready_files = total_files - skipped_files
+                await status.edit_text((
+                    "✅ Архив загружен\n\n"
+                    f"📦 Архив: {file_name}\n"
+                    f"📁 Найдено файлов: {total_files}\n"
+                    f"✅ Подошло для разбора: {ready_files}\n"
+                    f"⚪ Пропущено: {skipped_files}\n\n"
+                    f"📂 Сейчас открыт: {archive_result.active_file_name}\n\n"
+                    f"📊 Быстрая сводка:\n{archive_result.active_summary}"
+                ),
                     parse_mode="Markdown",
                 )
             except TelegramBadRequest:
                 safe_text = escape_markdown_outside_code_blocks(
-                    "✅️ Архив обработан!\n\n"
-                    f"📂 Активный файл: {archive_result.active_file_name}\n\n"
-                    f"📊 Краткая сводка:\n{archive_result.active_summary or ''}"
+                    "✅ Архив загружен\n\n"
+                    f"📦 Архив: {file_name}\n"
+                    f"📁 Найдено файлов: {total_files}\n"
+                    f"✅ Подошло для разбора: {ready_files}\n"
+                    f"⚪ Пропущено: {skipped_files}\n\n"
+                    f"📂 Сейчас открыт: {archive_result.active_file_name}\n\n"
+                    f"📊 Быстрая сводка:\n{archive_result.active_summary}"
                 )
                 await status.edit_text(
                     safe_text,
@@ -252,7 +263,7 @@ async def handle_document(
                 )
 
             msg = await message.answer(
-                "📊 Выберите направление анализа: ",
+                "🔎 Куда копнём дальше? ",
                 reply_markup=quick_analysis_keyboard(),
                 parse_mode="Markdown",
             )

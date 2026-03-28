@@ -16,11 +16,13 @@ from config import config
 from context.context_manager import ContextManager
 from feedback.log_feedback import FeedbackLogger
 from logger import error_logger, main_logger
-from routers import analysis_flow, feedback_flow, file_flow, mode_flow, my_code, start_menu
+from routers import analysis_flow, feedback_flow, file_flow, mode_flow, my_code, profile, start_menu
 from services.archive_ingestion_policy_service import ArchiveIngestionPolicyService
 from services.code_processor import CodeProcessor
 from services.content_detector import ContentDetector
 from services.exeptions import AppError
+from services.profile_history_store import ProfileHistoryStore
+from services.request_limits_store import RequestLimitsStore
 from services.summary_cache_service import SummaryCacheService
 from utils.splitter import MessageSplitter
 
@@ -38,6 +40,9 @@ dp.include_router(my_code.router)
 dp.include_router(file_flow.router)
 dp.include_router(analysis_flow.router)
 dp.include_router(feedback_flow.router)
+dp.include_router(profile.router)
+request_limits_store = RequestLimitsStore(redis_client=redis_client, daily_limit=10)
+profile_history_store = ProfileHistoryStore(redis_client=redis_client, limit=20)
 archive_ingestion_policy_service = ArchiveIngestionPolicyService()
 summary_cache_service = SummaryCacheService(
     redis_client=redis_client,
@@ -84,6 +89,9 @@ class ServicesMiddleware(BaseMiddleware):
         data["run_action_use_case"] = run_action_use_case
         data["file_ingestion_use_case"] = file_ingestion_use_case
         data["archive_ingestion_use_case"] = archive_ingestion_use_case
+        data["profile_history_store"] = profile_history_store
+        data["request_limits_store"] = request_limits_store
+        data["config"] = config
         return await handler(event, data)
 dp.update.outer_middleware(ServicesMiddleware())
 @dp.errors()

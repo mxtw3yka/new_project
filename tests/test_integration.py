@@ -94,7 +94,16 @@ class TestBotIntegration:
             error_message=None,
             query_preview="def test():\n    return 1\n",
         )
+        context_manager = AsyncMock()
+        context_manager.get_context = AsyncMock(return_value=None)
 
+        profile_history_store = AsyncMock()
+        request_limits_store = AsyncMock()
+
+        config = SimpleNamespace(
+            admin_ids=[],
+            limits_enabled=False,
+        )
         with (
             patch(
                 "routers.analysis_flow.cleanup_feedback_before_new_action", new_callable=AsyncMock
@@ -111,6 +120,7 @@ class TestBotIntegration:
             patch("routers.analysis_flow.quick_actions_keyboard", return_value=None),
             patch("routers.analysis_flow.feedback_kb", return_value=None),
             patch("routers.analysis_flow.ChatActionSender.typing", return_value=noop_typing()),
+            patch("routers.analysis_flow.save_history_entry", new_callable=AsyncMock),
         ):
             await process_quick_action(
                 c=callback,
@@ -118,6 +128,10 @@ class TestBotIntegration:
                 bot=bot,
                 run_action_use_case=run_action_use_case,
                 message_splitter=message_splitter,
+                context_manager=context_manager,
+                profile_history_store=profile_history_store,
+                request_limits_store=request_limits_store,
+                config=config,
             )
 
         run_action_use_case.execute.assert_awaited_once()

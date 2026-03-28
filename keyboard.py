@@ -1,7 +1,9 @@
+from pathlib import PurePosixPath
 from typing import Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from application.dto.profile_history import HistoryEntry
 from feedback.log_feedback import BAD_FEEDBACK_REASONS
 from prompts import MODES, get_mode_by_key_or_title
 
@@ -40,11 +42,14 @@ def main_menu(
     keyboard = [
         [
             InlineKeyboardButton(text="📎 Загрузить файл", callback_data="upload_file"),
-            InlineKeyboardButton(text="📁 Мой код", callback_data="my_code"),
+            InlineKeyboardButton(text="📂 Текущий код", callback_data="my_code"),
         ],
         [
             InlineKeyboardButton(text="❓ Помощь", callback_data="help"),
         ],
+        [
+            InlineKeyboardButton(text='👤 Профиль', callback_data='profile')
+        ]
     ]
 
     if has_context:
@@ -54,15 +59,15 @@ def main_menu(
             analysis_rows = [
                 [
                     InlineKeyboardButton(
-                        text="🔍 Ревью кода", callback_data="analysis:code_review"
+                        text="🔍 Анализ проблем", callback_data="analysis:code_review"
                     ),
                     InlineKeyboardButton(
-                        text="⚡ Оптимизация", callback_data="analysis:optimization"
+                        text="⚡ Оптимизировать", callback_data="analysis:optimization"
                     ),
                 ],
                 [
-                    InlineKeyboardButton(text="🧠 Объяснить код", callback_data="analysis:explain"),
-                    InlineKeyboardButton(text="📝 Комментарии", callback_data="analysis:comments"),
+                    InlineKeyboardButton(text="🤔 Как это работает?", callback_data="analysis:explain"),
+                    InlineKeyboardButton(text="📝 Прокомментировать", callback_data="analysis:comments"),
                 ],
             ]
         else:
@@ -84,12 +89,12 @@ def quick_analysis_keyboard() -> InlineKeyboardMarkup:
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔍 Ревью", callback_data="analysis:code_review"),
-                InlineKeyboardButton(text="⚡ Оптимизация", callback_data="analysis:optimization"),
+                InlineKeyboardButton(text="🔍 Анализ проблем", callback_data="analysis:code_review"),
+                InlineKeyboardButton(text="⚡ Оптимизировать", callback_data="analysis:optimization"),
             ],
             [
-                InlineKeyboardButton(text="🧠 Объяснить", callback_data="analysis:explain"),
-                InlineKeyboardButton(text="📝 Комментарии", callback_data="analysis:comments"),
+                InlineKeyboardButton(text="🤔 Как это работает?", callback_data="analysis:explain"),
+                InlineKeyboardButton(text="📝 Прокомментировать", callback_data="analysis:comments"),
             ],
             [
                 InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_main"),
@@ -101,7 +106,7 @@ def quick_analysis_keyboard() -> InlineKeyboardMarkup:
 
 def quick_actions_keyboard(mode_key_or_title: str) -> InlineKeyboardMarkup:
     buttons = _build_action_rows(mode_key_or_title)
-    buttons.append([InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_main")])
+    buttons.append([InlineKeyboardButton(text="🏠 В меню", callback_data="back_main")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -134,10 +139,16 @@ def feedback_kb(message_id: int | None = None) -> InlineKeyboardMarkup:
 def my_code_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🔄 Очистить", callback_data="clear_code")],
-            [InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")],
+            [InlineKeyboardButton(text="🗑 Очистить контекст", callback_data="clear_code")],
+            [InlineKeyboardButton(text="🏠 В меню", callback_data="back_main")],
         ]
     )
+
+def _short_archive_name(name: str, limit: int = 28) -> str:
+    base = PurePosixPath(name).name or name
+    if len(base) <= limit:
+        return base
+    return base[: limit - 3] + "..."
 
 def my_code_with_archive_kb(
     current_filename: str | None = None,
@@ -145,17 +156,38 @@ def my_code_with_archive_kb(
     archive_name: str | None = None,
 ) -> InlineKeyboardMarkup:
     keyboard = []
+
     if archive_files:
-        for idx, (name, content) in enumerate(archive_files):
-            button_text = f"📄 {name}"
+        items = list(enumerate(archive_files))
+
+        # текущий файл наверх
+        if current_filename is not None:
+            items.sort(key=lambda item: item[1][0] != current_filename)
+
+        file_buttons = []
+        for idx, (name, content) in items:
+            short_name = _short_archive_name(name)
+            button_text = f"📄 {short_name}"
             if current_filename is not None and name == current_filename:
-                button_text = f"✅ {name}"
-            keyboard.append(
-                [InlineKeyboardButton(text=button_text, callback_data=f"switch_file_idx:{idx}")]
+                button_text = f"✅ {short_name}"
+
+            file_buttons.append(
+                InlineKeyboardButton(
+                    text=button_text,
+                    callback_data=f"switch_file_idx:{idx}",
+                )
             )
 
-    keyboard.append([InlineKeyboardButton(text="🔄 Очистить", callback_data="clear_code")])
-    keyboard.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")])
+        # компактно в 2 колонки только если файлов немного
+        if len(file_buttons) <= 8:
+            for i in range(0, len(file_buttons), 2):
+                keyboard.append(file_buttons[i:i + 2])
+        else:
+            for button in file_buttons:
+                keyboard.append([button])
+
+    keyboard.append([InlineKeyboardButton(text="🗑 Очистить контекст", callback_data="clear_code")])
+    keyboard.append([InlineKeyboardButton(text="🏠 В меню", callback_data="back_main")])
 
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
@@ -215,5 +247,37 @@ def feedback_thanks_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="↩️ В главное меню", callback_data="feedback_back_to_menu")]
+        ]
+    )
+
+def profile_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🕘 История", callback_data="profile_history")],
+            [InlineKeyboardButton(text="💳 Лимиты", callback_data="profile_limits")],
+            [InlineKeyboardButton(text="⭐ Подписка", callback_data="profile_subscription")],
+            [InlineKeyboardButton(text="🏠 В меню", callback_data="back_main")],
+        ]
+    )
+
+def profile_history_kb(entries: list[HistoryEntry]) -> InlineKeyboardMarkup:
+    rows = []
+
+    for entry in entries[:10]:
+        rows.append([
+            InlineKeyboardButton(
+                text=f"📄 {entry.action_title}",
+                callback_data=f"history_open:{entry.entry_id}",
+            )
+        ])
+
+    rows.append([InlineKeyboardButton(text="🔙 Назад", callback_data="profile")])
+
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+def profile_secondary_kb(back_to: str = "profile") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 Назад", callback_data=back_to)],
         ]
     )

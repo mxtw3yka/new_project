@@ -89,7 +89,7 @@ async def show_help_inline(c: types.CallbackQuery, bot: Bot, state: FSMContext) 
     text = prompts.TEXTS["help"]
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🔙 Назад", callback_data="back_main")],
+            [InlineKeyboardButton(text="🏠 В меню", callback_data="back_main")],
         ]
     )
 
