@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from application.dto.defense_session import normalize_defense_category
 from application.dto.study_progress import StudyProgress
@@ -19,7 +19,7 @@ class StudyProgressStore:
     async def record_session_started(self, user_id: int) -> None:
         key = self._key(user_id)
         await self.redis.hincrby(key, "sessions_started", 1)
-        await self.redis.hset(key, "last_activity_at", datetime.now(UTC).isoformat())
+        await self.redis.hset(key, "last_activity_at", datetime.now(timezone.utc).isoformat())
 
     async def record_answer(
         self,
@@ -33,7 +33,7 @@ class StudyProgressStore:
     ) -> None:
         key = self._key(user_id)
         question_labels_key = self._question_labels_key(user_id)
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         today = now.date().isoformat()
 
         try:
