@@ -1,3 +1,5 @@
+# bot.py
+
 import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -9,6 +11,7 @@ from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.types import TelegramObject
 
 from application.usecase.archive_ingestion_use_case import ArchiveIngestionUseCase
+from application.usecase.evaluate_defense_answer_use_case import EvaluateDefenseAnswerUseCase
 from application.usecase.file_ingestion_use_case import FileIngestionUseCase
 from application.usecase.run_action_use_case import RunActionUseCase
 from application.usecase.text_submit_usecase import SubmitTextUseCase
@@ -16,13 +19,24 @@ from config import config
 from context.context_manager import ContextManager
 from feedback.log_feedback import FeedbackLogger
 from logger import error_logger, main_logger
-from routers import analysis_flow, feedback_flow, file_flow, mode_flow, my_code, profile, start_menu
+from routers import (
+    analysis_flow,
+    defense_flow,
+    feedback_flow,
+    file_flow,
+    mode_flow,
+    my_code,
+    profile,
+    start_menu,
+)
 from services.archive_ingestion_policy_service import ArchiveIngestionPolicyService
 from services.code_processor import CodeProcessor
 from services.content_detector import ContentDetector
+from services.defense_session_store import DefenseSessionStore
 from services.exeptions import AppError
 from services.profile_history_store import ProfileHistoryStore
 from services.request_limits_store import RequestLimitsStore
+from services.study_progress_store import StudyProgressStore
 from services.summary_cache_service import SummaryCacheService
 from utils.splitter import MessageSplitter
 
@@ -39,6 +53,7 @@ dp.include_router(mode_flow.router)
 dp.include_router(my_code.router)
 dp.include_router(file_flow.router)
 dp.include_router(analysis_flow.router)
+dp.include_router(defense_flow.router)
 dp.include_router(feedback_flow.router)
 dp.include_router(profile.router)
 request_limits_store = RequestLimitsStore(redis_client=redis_client, daily_limit=10)
@@ -74,6 +89,11 @@ archive_ingestion_use_case = ArchiveIngestionUseCase(
     archive_ingestion_policy_service=archive_ingestion_policy_service,
     summary_cache_service=summary_cache_service,
 )
+defense_session_store = DefenseSessionStore(redis_client=redis_client)
+study_progress_store = StudyProgressStore(redis_client=redis_client)
+evaluate_defense_answer_use_case = EvaluateDefenseAnswerUseCase()
+
+
 class ServicesMiddleware(BaseMiddleware):
     async def __call__(
         self,
@@ -92,8 +112,15 @@ class ServicesMiddleware(BaseMiddleware):
         data["profile_history_store"] = profile_history_store
         data["request_limits_store"] = request_limits_store
         data["config"] = config
+        data["defense_session_store"] = defense_session_store
+        data["study_progress_store"] = study_progress_store
+        data["evaluate_defense_answer_use_case"] = evaluate_defense_answer_use_case
         return await handler(event, data)
+
+
 dp.update.outer_middleware(ServicesMiddleware())
+
+
 @dp.errors()
 async def error_handler(event: types.ErrorEvent):
     exception = event.exception

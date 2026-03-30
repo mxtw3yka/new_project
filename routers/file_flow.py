@@ -155,7 +155,7 @@ async def handle_document(
             text = MODE_HEADERS.get(mode_key, "👇 Что делаем дальше?")
             msg = await message.answer(
                 text,
-                reply_markup=quick_actions_keyboard(mode_key),
+                reply_markup=quick_actions_keyboard(mode_key, show_defense_button=((file_result.detected_kind or 'code') == 'code')),
             )
 
             await state.update_data(

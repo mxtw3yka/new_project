@@ -65,6 +65,8 @@ class TestBotIntegration:
         callback.message = AsyncMock()
         callback.message.chat.id = 456
 
+        defense_session_store = AsyncMock()
+        study_progress_store = AsyncMock()
         quick_msg = AsyncMock()
         quick_msg.message_id = 333
         callback.message.answer = AsyncMock(return_value=quick_msg)
@@ -131,6 +133,8 @@ class TestBotIntegration:
                 context_manager=context_manager,
                 profile_history_store=profile_history_store,
                 request_limits_store=request_limits_store,
+                defense_session_store=defense_session_store,
+                study_progress_store=study_progress_store,
                 config=config,
             )
 

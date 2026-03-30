@@ -1,5 +1,7 @@
+import json
+import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from aiogram import Bot, F, Router, types
 from aiogram.exceptions import TelegramBadRequest
@@ -8,12 +10,22 @@ from aiogram.fsm.context import FSMContext
 from aiogram.utils.chat_action import ChatActionSender
 
 import prompts
+from application.dto.defense_session import (
+    DefenseQuestion,
+    DefenseSession,
+    normalize_defense_category,
+)
 from application.dto.profile_history import HistoryEntry
 from application.usecase.run_action_use_case import RunActionCommand, RunActionUseCase
 from application.usecase.text_submit_usecase import SubmitTextCommand, SubmitTextUseCase
 from config import BotConfig
 from context.context_manager import ContextManager
-from keyboard import feedback_kb, main_menu, quick_actions_keyboard
+from keyboard import (
+    defense_start_keyboard,
+    feedback_kb,
+    main_menu,
+    quick_actions_keyboard,
+)
 from prompts import FOLLOWUP_HEADERS, MODE_HEADERS
 from routers.analysis_helper import (
     build_response_preview,
@@ -35,8 +47,10 @@ from routers.ui_flow_helpers import (
     merge_inline_keyboards,
     start_callback_status,
 )
+from services.defense_session_store import DefenseSessionStore
 from services.profile_history_store import ProfileHistoryStore
 from services.request_limits_store import RequestLimitsStore
+from services.study_progress_store import StudyProgressStore
 from states import UserState
 from utils.download import (
     build_full_response_download_kb,
@@ -47,6 +61,206 @@ from utils.markdown import escape_markdown_outside_code_blocks
 from utils.splitter import MessageSplitter
 
 router = Router()
+
+ALLOWED_DEFENSE_KINDS = {"logic", "purpose", "risks", "improvements", "structure"}
+
+
+def parse_defense_questions(response_text: str) -> list[dict[str, str]]:
+    questions = _parse_defense_questions_json(response_text)
+    if questions:
+        return questions[:5]
+    return _parse_defense_questions_fallback(response_text)[:5]
+
+
+def _parse_defense_questions_json(response_text: str) -> list[dict[str, str]]:
+    try:
+        data = json.loads((response_text or "").strip())
+    except Exception:
+        return []
+
+    raw_questions = data.get("questions", [])
+    if not isinstance(raw_questions, list):
+        return []
+
+    result: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    for item in raw_questions:
+        if not isinstance(item, dict):
+            continue
+
+        kind = str(item.get("kind") or "").strip().lower()
+        text = str(item.get("text") or "").strip()
+
+        if kind not in ALLOWED_DEFENSE_KINDS or not text:
+            continue
+
+        dedupe_key = (kind, text.lower())
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+
+        result.append({"kind": kind, "text": text})
+
+    if not any(q["kind"] == "logic" for q in result):
+        return []
+
+    return result
+
+
+def _parse_defense_questions_fallback(response_text: str) -> list[dict[str, str]]:
+    questions: list[str] = []
+    current: list[str] = []
+
+    for raw_line in (response_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        match = re.match(r"^\d+[\.\)]\s*(.+)$", line)
+        if match:
+            if current:
+                questions.append(" ".join(current).strip())
+            current = [match.group(1).strip()]
+        elif current:
+            current.append(line)
+
+    if current:
+        questions.append(" ".join(current).strip())
+
+    result: list[dict[str, str]] = []
+    for idx, item_text in enumerate(questions, start=1):
+        result.append({
+            "kind": _infer_defense_kind(item_text, idx),
+            "text": item_text,
+        })
+
+    if result and not any(q["kind"] == "logic" for q in result):
+        result.insert(0, {"kind": "logic", "text": "Как здесь работает логика по шагам?"})
+
+    return result
+
+
+def _infer_defense_kind(text: str, index: int) -> str:
+    normalized = (text or "").strip().lower().replace("ё", "е")
+
+    if any(part in normalized for part in ("логик", "по шаг", "что происходит", "как работает", "поток")):
+        return "logic"
+    if any(part in normalized for part in ("зачем", "для чего", "смысл", "назначен", "нужен")):
+        return "purpose"
+    if any(part in normalized for part in ("ошиб", "может пойти не так", "слаб", "риск", "падает", "недоступ")):
+        return "risks"
+    if any(part in normalized for part in ("улучш", "улучшить", "рефактор", "что бы ты изменил")):
+        return "improvements"
+    if any(part in normalized for part in ("структур", "архитект", "модул", "компонент", "ответствен")):
+        return "structure"
+
+    fallback_order = ("logic", "purpose", "risks", "improvements")
+    return fallback_order[min(index - 1, len(fallback_order) - 1)]
+
+
+def is_trivial_code(code: str) -> bool:
+    text = (code or "").strip()
+
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(lines) <= 3 and not any(
+        keyword in text for keyword in ["def ", "class ", "if ", "for ", "while ", "try:", "except", "with "]
+    ):
+        return True
+
+    return False
+
+
+def classify_defense_complexity(code: str) -> tuple[str, float]:
+    text = (code or "").strip()
+
+    if is_trivial_code(text):
+        return "trivial", 0.0
+
+    lines = [line for line in text.splitlines() if line.strip()]
+
+    score = 0
+
+    if len(lines) >= 5:
+        score += 1
+    if len(lines) >= 15:
+        score += 1
+
+    if "def " in text:
+        score += 1
+    if text.count("def ") >= 2:
+        score += 1
+
+    if "class " in text:
+        score += 2
+    if text.count("class ") >= 2:
+        score += 1
+
+    if any(keyword in text for keyword in ["if ", "elif ", "else:", "match "]):
+        score += 1
+
+    if any(keyword in text for keyword in ["for ", "while "]):
+        score += 1
+
+    if any(keyword in text for keyword in ["try:", "except", "finally:"]):
+        score += 1
+
+    if any(keyword in text for keyword in ["with ", "async ", "await "]):
+        score += 1
+
+    if score <= 2:
+        return "simple", 0.5
+
+    if score >= 7:
+        return "hard", 1.5
+
+    return "normal", 1.0
+
+
+def render_defense_questions_for_user(session: DefenseSession) -> str:
+    lines = ["🎓 *Вопросы для защиты*", ""]
+    for idx, question in enumerate(session.questions, start=1):
+        lines.append(f"{idx}. {question.text}")
+
+    lines.extend([
+        "",
+        "Можем начать подготовку к защите: я задам эти вопросы по одному.",
+    ])
+    return "\n".join(lines)
+
+
+def build_defense_session(
+    *,
+    user_id: int,
+    language: str | None,
+    detected_kind: str | None,
+    response_text: str,
+    code: str,
+) -> DefenseSession:
+    parsed_questions = parse_defense_questions(response_text)
+
+    questions = [
+        DefenseQuestion(
+            question_id=str(idx),
+            text=item["text"],
+            category=normalize_defense_category(item["kind"]),
+            expected_points=[],
+        )
+        for idx, item in enumerate(parsed_questions, start=1)
+    ]
+
+    complexity_level, progress_weight = classify_defense_complexity(code)
+
+    return DefenseSession(
+        session_id=uuid.uuid4().hex[:12],
+        user_id=user_id,
+        language=language,
+        detected_kind=detected_kind,
+        created_at_iso=datetime.now(UTC).isoformat(),
+        questions=questions,
+        complexity_level=complexity_level,
+        progress_weight=progress_weight,
+    )
 
 
 def build_history_source_label(
@@ -66,7 +280,6 @@ def build_history_source_label(
         return "file", "Файл"
 
     return "text", "Сообщение"
-
 
 async def save_history_entry(
     *,
@@ -112,7 +325,6 @@ async def save_history_entry(
 
         await profile_history_store.append(user_id, entry)
     except Exception:
-        # История не должна ломать основной flow анализа.
         pass
 
 
@@ -195,7 +407,10 @@ async def handle_code_and_summary(
     text = MODE_HEADERS.get(mode_key, "👇 Что делаем дальше?")
     menu_msg = await message.answer(
         text,
-        reply_markup=quick_actions_keyboard(mode_key),
+        reply_markup=quick_actions_keyboard(
+            mode_key,
+            show_defense_button=((result.detected_kind or "code") == "code"),
+        ),
     )
     await state.update_data(
         analysis_msg_id=menu_msg.message_id,
@@ -250,7 +465,11 @@ async def process_analysis_selection(
         text = prompts.TEXTS["start"].format(username=username)
         context = await context_manager.get_context(user.id)
         has_context = context is not None and context.code is not None
-        content_kind = context_metadata(context).get("detected_kind", "code") if has_context else None
+        content_kind = (
+            context_metadata(context).get("detected_kind", "code")
+            if has_context
+            else None
+        )
 
         try:
             if last_download_message_id and msg.message_id < last_download_message_id:
@@ -310,7 +529,10 @@ async def process_analysis_selection(
     )
 
     text = MODE_HEADERS.get(mode_key, "👇 Что делаем дальше?")
-    kb = quick_actions_keyboard(mode_key)
+    kb = quick_actions_keyboard(
+        mode_key,
+        show_defense_button=((context_metadata(context).get("detected_kind", "code")) == "code"),
+    )
 
     data = await state.get_data()
     last_download_message_id = data.get("last_download_message_id")
@@ -358,8 +580,10 @@ async def process_quick_action(
     context_manager: ContextManager,
     profile_history_store: ProfileHistoryStore,
     request_limits_store: RequestLimitsStore,
+    defense_session_store: DefenseSessionStore,
+    study_progress_store: StudyProgressStore,
     config: BotConfig,
-):  
+):
     msg = require_callback_message(c)
     user = require_user(c.from_user)
     callback_data = require_callback_data(c)
@@ -430,7 +654,6 @@ async def process_quick_action(
         return
 
     mode_key = result.mode or "code_review"
-
     mode_data = prompts.get_mode_by_key_or_title(mode_key) or {}
 
     title_raw = mode_data.get("title")
@@ -448,8 +671,23 @@ async def process_quick_action(
     safe_mode = mode_title.replace("*", "").replace("_", "")
     safe_action = button_text.replace("*", "").replace("_", "")
     response_text = result.response_text or ""
+    is_defense = result.action_key == "defense_questions"
 
-    if should_offer_full_response_download(mode_key, action_key, button_text):
+    if is_defense:
+        context = await context_manager.get_context(user.id)
+        code_text = context.code if context and context.code else ""
+
+        session = build_defense_session(
+            user_id=user.id,
+            language=result.language,
+            detected_kind=result.detected_kind,
+            response_text=response_text,
+            code=code_text,
+        )
+        if getattr(session, "questions", None):
+            await defense_session_store.save(session)
+
+    if (not is_defense) and should_offer_full_response_download(mode_key, action_key, button_text):
         pure_language, pure_code = extract_pure_code_from_response(response_text)
 
         if pure_code is not None:
@@ -519,7 +757,10 @@ async def process_quick_action(
         followup_text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
         quick_msg = await msg.answer(
             followup_text,
-            reply_markup=quick_actions_keyboard(mode_key),
+            reply_markup=quick_actions_keyboard(
+                mode_key,
+                show_defense_button=((result.detected_kind or "code") == "code"),
+            ),
             parse_mode="Markdown",
         )
 
@@ -533,13 +774,24 @@ async def process_quick_action(
             last_is_download_preview=True,
             feedback_query_preview=result.query_preview or "",
             quick_action_msg_id=quick_msg.message_id,
+            defense_ui_message_id=quick_msg.message_id if is_defense else None,
         )
         return
 
-    header = f"✅ Анализ выполнен!\n\n*Режим*: {safe_mode}\n*Действие*: {safe_action}\n\n"
-    full_text = header + response_text
-    parts = message_splitter.split_message(full_text)
+    if is_defense:
+        full_text = (
+            "🎓 *Вопросы для защиты*\n\n"
+            f"{response_text}"
+        )
+    else:
+        full_text = (
+            "✅ Анализ выполнен!\n\n"
+            f"*Режим*: {safe_mode}\n"
+            f"*Действие*: {safe_action}\n\n"
+            f"{response_text}"
+        )
 
+    parts = message_splitter.split_message(full_text)
     last_msg = None
 
     for i, part in enumerate(parts):
@@ -587,16 +839,32 @@ async def process_quick_action(
     if limits_active:
         await request_limits_store.consume(user.id)
 
-    if last_msg is not None and hasattr(last_msg, "message_id") and hasattr(last_msg, "edit_reply_markup"):
+    if (
+        not is_defense
+        and last_msg is not None
+        and hasattr(last_msg, "message_id")
+        and hasattr(last_msg, "edit_reply_markup")
+    ):
         try:
             await last_msg.edit_reply_markup(reply_markup=feedback_kb(last_msg.message_id))
         except Exception:
             pass
 
-    followup_text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
+    if is_defense:
+        followup_text = (
+            "Готово, я собрал вопросы для защиты. Можем пройти их по одному, как мини-собеседование."
+        )
+        followup_markup = defense_start_keyboard()
+    else:
+        followup_text = FOLLOWUP_HEADERS.get(mode_key, "👇 Что делаем дальше?")
+        followup_markup = quick_actions_keyboard(
+            mode_key,
+            show_defense_button=((result.detected_kind or "code") == "code"),
+        )
+
     quick_msg = await msg.answer(
         followup_text,
-        reply_markup=quick_actions_keyboard(mode_key),
+        reply_markup=followup_markup,
         parse_mode="Markdown",
     )
 
@@ -608,6 +876,7 @@ async def process_quick_action(
         last_is_download_preview=False,
         feedback_query_preview=result.query_preview or "",
         quick_action_msg_id=quick_msg.message_id,
+        defense_ui_message_id=quick_msg.message_id if is_defense else None,
     )
 
 
