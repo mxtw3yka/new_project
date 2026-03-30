@@ -1,7 +1,7 @@
 import json
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from aiogram import Bot, F, Router, types
 from aiogram.exceptions import TelegramBadRequest
@@ -256,7 +256,7 @@ def build_defense_session(
         user_id=user_id,
         language=language,
         detected_kind=detected_kind,
-        created_at_iso=datetime.now(UTC).isoformat(),
+        created_at_iso=datetime.now(timezone.utc).isoformat(),
         questions=questions,
         complexity_level=complexity_level,
         progress_weight=progress_weight,
