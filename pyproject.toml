@@ -1,0 +1,54 @@
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+exclude = [
+  ".git",
+  ".venv",
+  "__pycache__",
+  "logs",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".pytest_cache",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501", "UP040"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.13"
+pretty = true
+ignore_missing_imports = true
+warn_unused_configs = true
+namespace_packages = false
+
+# Можно оставить false, чтобы не ловить лишний шум на первом этапе
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+check_untyped_defs = false
+warn_return_any = false
+no_implicit_optional = true
+
+exclude = '(^\.venv/|^logs/|^__pycache__/|^\.git/|^\.mypy_cache/|^\.ruff_cache/|^\.pytest_cache/)'
+
+files = [
+  "application",
+  "context",
+  "feedback",
+  "prompts",
+  "routers",
+  "services",
+  "utils",
+  "scripts",
+  "tests",
+  "bot.py",
+  "config.py",
+  "generate.py",
+  "keyboard.py",
+  "logger.py",
+  "states.py",
+]
